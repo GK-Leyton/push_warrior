@@ -8,12 +8,12 @@ import '../../services/caminata_service.dart';
 import '../../services/enemigos_service.dart';
 import '../../services/pasos_service.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/esfuerzo.dart';
 import '../combate/widgets/enemigo_animado.dart';
 import 'album_caminata_page.dart';
-
-/// 12345 → 12.345
-String miles(int n) =>
-    n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => '.');
+import 'resumen_pasos_page.dart';
+import 'widgets/cuerpo_dialog.dart';
+import 'widgets/datos_pasos.dart';
 
 /// Pestaña del rival diario: se derrota caminando.
 class CaminarTab extends StatefulWidget {
@@ -197,6 +197,19 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
     await _actualizar();
   }
 
+  Future<void> _editarCuerpo() async {
+    final c = await pedirCuerpo(context, _dia?.pasos.cuerpo);
+    if (c == null) return;
+    await _caminata.pasos.guardarCuerpo(c);
+    await _actualizar();
+  }
+
+  void _verResumen() => Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => ResumenPasosPage(pasos: _caminata.pasos),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final dia = _dia;
@@ -205,6 +218,11 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
       appBar: AppBar(
         title: const Text('Rival del día'),
         actions: [
+          IconButton(
+            tooltip: 'Resumen de pasos',
+            icon: const Icon(Icons.bar_chart),
+            onPressed: _verResumen,
+          ),
           IconButton(
             tooltip: 'Álbum de vencidos',
             icon: const Icon(Icons.collections_bookmark_outlined),
@@ -328,7 +346,8 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
         Text(
           r.vencido
               ? '¡Derrotado! Mañana llega otro rival.'
-              : 'Le quedan ${miles(faltan)} de vida: un paso, un golpe.',
+              : 'Llevas ${miles(e.pasos)} de ${miles(r.meta)} pasos. '
+                    'Le quedan ${miles(faltan)} de vida.',
           textAlign: TextAlign.center,
           style: const TextStyle(color: AppTheme.texto, fontSize: 16),
         ),
@@ -363,18 +382,18 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
         ],
       );
     }
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    return Column(
       children: [
-        const Icon(Icons.directions_walk, color: AppTheme.primario),
-        const SizedBox(width: 8),
-        Text(
-          '${miles(e.pasos)} pasos hoy',
-          style: const TextStyle(
-            color: AppTheme.primario,
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-          ),
+        DatosPasos(
+          pasos: e.pasos,
+          cuerpo: e.cuerpo,
+          alPedirCuerpo: _editarCuerpo,
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: _verResumen,
+          icon: const Icon(Icons.bar_chart),
+          label: const Text('Ver por día, semana y mes'),
         ),
       ],
     );

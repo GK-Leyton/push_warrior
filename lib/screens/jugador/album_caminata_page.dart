@@ -5,7 +5,7 @@ import '../../models/enums.dart';
 import '../../models/monstruo.dart';
 import '../../services/caminata_service.dart';
 import '../../theme/app_theme.dart';
-import 'caminar_page.dart' show miles;
+import '../../utils/esfuerzo.dart';
 
 /// Un logro por cada enemigo vencido caminando; los demás, en silueta.
 class AlbumCaminataPage extends StatefulWidget {

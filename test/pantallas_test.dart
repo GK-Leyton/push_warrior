@@ -11,7 +11,9 @@ import 'package:push_warrior/models/monstruo.dart';
 import 'package:push_warrior/models/usuario.dart';
 import 'package:push_warrior/screens/jugador/caminar_page.dart';
 import 'package:push_warrior/screens/jugador/editor_guerrero_page.dart';
+import 'package:push_warrior/screens/jugador/resumen_pasos_page.dart';
 import 'package:push_warrior/services/caminata_service.dart';
+import 'package:push_warrior/services/pasos_service.dart';
 import 'package:push_warrior/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -91,8 +93,51 @@ void main() {
     await t.pump(const Duration(seconds: 3));
     await t.pump(const Duration(milliseconds: 100));
     expect(find.textContaining('3.350'), findsOneWidget);
-    expect(find.text('4.650 pasos hoy'), findsOneWidget);
+    expect(find.text('4.650'), findsOneWidget);
+    expect(find.text('—'), findsNWidgets(2)); // sin altura ni peso
+    await t.scrollUntilVisible(find.text('Ver por día, semana y mes'), 80);
     await foto(t, 'caminar_2');
     await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('el resumen pide altura y peso, y muestra semana y mes', (t) async {
+    final e = estado(4650);
+    e['historial'] = {
+      for (var d = 1; d < 24; d++)
+        '2026-12-${'$d'.padLeft(2, '0')}': 1500 + (d * 3571) % 11000,
+      '2026-11-30': 5000,
+    };
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('push_warrior/pasos'), (c) async {
+      if (c.method == 'cuerpo') e.addAll(Map<String, dynamic>.from(c.arguments as Map));
+      return c.method == 'estado' ? e : true;
+    });
+    await montar(t, ResumenPasosPage(pasos: PasosService()));
+    expect(find.text('21 al 27 de diciembre'), findsOneWidget);
+    await t.tap(find.textContaining('Pon tu altura'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextFormField).first, '20');
+    await t.enterText(find.byType(TextFormField).last, '72,5');
+    await t.tap(find.text('Guardar'));
+    await t.pumpAndSettle();
+    expect(find.text('Entre 100 y 230 cm'), findsOneWidget);
+    await foto(t, 'resumen_0');
+    await t.enterText(find.byType(TextFormField).first, '172');
+    await t.tap(find.text('Guardar'));
+    await t.pumpAndSettle();
+    expect((e['altura'], e['peso']), (172, 72.5));
+    expect(find.text('—'), findsNothing);
+    await foto(t, 'resumen_1');
+    await t.tap(find.text('Mes'));
+    await t.pumpAndSettle();
+    expect(find.text('Diciembre de 2026'), findsOneWidget);
+    await foto(t, 'resumen_2');
+    await t.tap(find.byTooltip('Anterior'));
+    await t.pumpAndSettle();
+    expect(find.text('Noviembre de 2026'), findsOneWidget);
+    await t.tap(find.text('Día'));
+    await t.pumpAndSettle();
+    expect(find.text('Hoy'), findsOneWidget);
+    await foto(t, 'resumen_3');
   });
 }

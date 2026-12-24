@@ -48,7 +48,14 @@ class CuentaPasosTest {
     @Test
     fun conservaSoloLosUltimosDias() {
         val c = CuentaPasos()
-        for (d in 1..40) c.pasarA("2026-%02d-%02d".format(1 + d / 28, 1 + d % 28))
+        for (d in 0 until 450) c.pasarA("%04d-%02d-%02d".format(2026 + d / 336, 1 + d / 28 % 12, 1 + d % 28))
         assertEquals(CuentaPasos.DIAS, c.historial.size)
+    }
+
+    // Los mismos números que test/resumen_pasos_test.dart.
+    @Test
+    fun estimaDistanciaYCalorias() {
+        assertEquals(7.038, Esfuerzo.km(10_000, 170), 0.0001)
+        assertEquals(246.33, Esfuerzo.kcal(10_000, 170, 70.0), 0.01)
     }
 }

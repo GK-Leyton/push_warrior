@@ -42,6 +42,8 @@ class MainActivity : FlutterActivity() {
                         "fecha" to c.fecha,
                         "pasos" to c.pasos,
                         "historial" to c.historial.toMap(),
+                        "altura" to PasosService.datos(this).getInt("altura", 0),
+                        "peso" to PasosService.datos(this).getFloat("peso", 0f).toDouble(),
                     ),
                 )
             }
@@ -57,6 +59,14 @@ class MainActivity : FlutterActivity() {
                     .putString("rival", call.argument<String>("nombre") ?: "")
                     .putString("rival_fecha", call.argument<String>("fecha") ?: "")
                     .putInt("meta", call.argument<Int>("meta") ?: 0)
+                    .apply()
+                PasosService.activo?.mostrar()
+                result.success(null)
+            }
+            "cuerpo" -> {
+                PasosService.datos(this).edit()
+                    .putInt("altura", call.argument<Int>("altura") ?: 0)
+                    .putFloat("peso", (call.argument<Double>("peso") ?: 0.0).toFloat())
                     .apply()
                 PasosService.activo?.mostrar()
                 result.success(null)

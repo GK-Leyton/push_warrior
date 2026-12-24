@@ -4,9 +4,9 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:push_warrior/models/enums.dart';
 import 'package:push_warrior/models/monstruo.dart';
-import 'package:push_warrior/screens/jugador/caminar_page.dart';
 import 'package:push_warrior/services/caminata_service.dart';
 import 'package:push_warrior/services/pasos_service.dart';
+import 'package:push_warrior/utils/esfuerzo.dart';
 
 Monstruo m(String id, [MonstruoTier t = MonstruoTier.general]) => Monstruo(
     id: id, nombre: id, descripcion: '', tier: t, vida: 1, ataque: 1,

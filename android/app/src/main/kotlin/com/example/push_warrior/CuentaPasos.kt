@@ -39,7 +39,7 @@ class CuentaPasos(
     }
 
     companion object {
-        const val DIAS = 30
+        const val DIAS = 400
         const val PASOS_POR_MINUTO = 180
     }
 }

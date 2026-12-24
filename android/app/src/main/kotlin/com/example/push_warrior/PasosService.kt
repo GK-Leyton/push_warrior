@@ -25,6 +25,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Cuenta los pasos del día y los muestra en una notificación permanente. */
 class PasosService : Service(), SensorEventListener {
@@ -119,16 +120,31 @@ class PasosService : Service(), SensorEventListener {
             .setShowWhen(false)
         if (rival.isEmpty() || meta <= 0 || p.getString("rival_fecha", "") != cuenta.fecha) {
             n.setContentTitle("${miles(cuenta.pasos)} pasos hoy")
-                .setContentText("Un nuevo rival te espera: abre Push Warrior.")
+            detalle(n, "Un nuevo rival te espera: abre Push Warrior.")
         } else if (cuenta.pasos >= meta) {
             n.setContentTitle("${miles(cuenta.pasos)} pasos hoy")
-                .setContentText("Venciste a $rival. ¡Bien hecho!")
+            detalle(n, "Venciste a $rival. ¡Bien hecho!")
         } else {
-            n.setContentTitle("$rival · ${miles(cuenta.pasos)} de ${miles(meta)} pasos")
-                .setContentText("Te faltan ${miles(meta - cuenta.pasos)} para derrotarlo.")
+            n.setContentTitle("${miles(cuenta.pasos)} de ${miles(meta)} pasos")
                 .setProgress(meta, cuenta.pasos, false)
+            detalle(n, "A $rival le quedan ${miles(meta - cuenta.pasos)} de vida.")
         }
         return n.build()
+    }
+
+    /** Distancia y calorías si se conocen la altura y el peso, y luego [frase]. */
+    private fun detalle(n: Notification.Builder, frase: String) {
+        val p = datos(this)
+        val altura = p.getInt("altura", 0)
+        val peso = p.getFloat("peso", 0f).toDouble()
+        val texto = if (altura > 0 && peso > 0) {
+            val km = String.format(Locale("es", "CO"), "%.2f", Esfuerzo.km(cuenta.pasos, altura))
+            val kcal = Esfuerzo.kcal(cuenta.pasos, altura, peso).roundToInt()
+            "$km km · ${miles(kcal)} kcal · $frase"
+        } else {
+            frase
+        }
+        n.setContentText(texto)
     }
 
     @Suppress("DEPRECATION")
@@ -181,11 +197,14 @@ class PasosService : Service(), SensorEventListener {
         }
 
         private fun guardar(c: Context, x: CuentaPasos) {
-            datos(c).edit()
-                .putString("fecha", x.fecha)
+            val e = datos(c).edit()
+            // El historial solo cambia al empezar otro día.
+            if (datos(c).getString("fecha", "") != x.fecha) {
+                e.putString("historial", JSONObject(x.historial as Map<*, *>).toString())
+            }
+            e.putString("fecha", x.fecha)
                 .putInt("pasos", x.pasos)
                 .putLong("ultimo", x.ultimo)
-                .putString("historial", JSONObject(x.historial as Map<*, *>).toString())
                 .apply()
         }
 

@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import '../utils/esfuerzo.dart';
+
 /// Lo que sabe el contador nativo (ver PasosService.kt).
 class EstadoPasos {
   final bool sensor;
@@ -13,6 +15,9 @@ class EstadoPasos {
   /// Pasos de los días anteriores, por fecha.
   final Map<String, int> historial;
 
+  /// null si no se han indicado la altura y el peso.
+  final Cuerpo? cuerpo;
+
   const EstadoPasos({
     this.sensor = false,
     this.permiso = false,
@@ -20,6 +25,7 @@ class EstadoPasos {
     required this.fecha,
     this.pasos = 0,
     this.historial = const {},
+    this.cuerpo,
   });
 
   bool get contando => sensor && permiso && encendido;
@@ -40,6 +46,9 @@ class PasosService {
         fecha: m['fecha'] as String,
         pasos: m['pasos'] as int,
         historial: Map<String, int>.from(m['historial'] as Map),
+        cuerpo: (m['altura'] as int? ?? 0) > 0
+            ? Cuerpo(m['altura'] as int, m['peso'] as double)
+            : null,
       );
     } on MissingPluginException {
       return EstadoPasos(fecha: DateTime.now().toIso8601String().substring(0, 10));
@@ -53,6 +62,10 @@ class PasosService {
       await _canal.invokeMethod<bool>('iniciar') ?? false;
 
   Future<void> detener() => _canal.invokeMethod('detener');
+
+  /// Queda en el teléfono: la notificación también lo usa.
+  Future<void> guardarCuerpo(Cuerpo c) => _canal
+      .invokeMethod('cuerpo', {'altura': c.alturaCm, 'peso': c.pesoKg});
 
   Future<void> abrirAjustes() => _canal.invokeMethod('ajustes');
 

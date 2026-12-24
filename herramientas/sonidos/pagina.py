@@ -1,0 +1,16 @@
+"""python pagina.py carpeta_viejos salida.html: compara la musica por capas y deja probar los efectos."""
+import base64, json, sys, os
+D = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'salida'); b = lambda p: base64.b64encode(open(p, 'rb').read()).decode()
+viejo, sal = sys.argv[1:3]; C = ('base', 'intensidad', 'climax')
+FX = [('golpe', 'Tu golpe'), ('golpe_perfecto', 'Golpe perfecto'), ('fallo', 'Repetición fallida'), ('enemigo_ataca', 'El enemigo ataca'), ('te_golpean', 'Te golpean'), ('rugido', 'Aparece el enemigo'), ('enemigo_cae', 'El enemigo cae'), ('victoria', 'Victoria'), ('derrota', 'Derrota')]
+A = {**{f'v{i}': b(f'{viejo}/cosmico_{c}.ogg') for i, c in enumerate(C)}, **{f'n{i}': b(f'{D}/cosmico_{c}.ogg') for i, c in enumerate(C)}, **{k: b(f'{D}/fx_{k}.ogg') for k, _ in FX}}
+open(sal, 'w', encoding='utf8').write('''<!doctype html><html lang=es><meta charset=utf8><meta name=viewport content="width=device-width"><title>Sonidos de muestra</title><style>
+body{margin:0;background:#0f0a1c;color:#eee;font:16px system-ui;padding:24px;max-width:720px;margin:auto}h1{font-size:24px}h2{font-size:18px;margin:28px 0 10px;color:#ffd98a}p{color:#b9b0cc;line-height:1.45}.f{display:flex;flex-wrap:wrap;gap:10px}
+button{font:600 15px system-ui;color:#fff;background:#2b1f4a;border:1px solid #6b4fb0;border-radius:12px;padding:13px 16px;cursor:pointer}button:hover{background:#3a2a63}button.on{background:#ffc860;color:#241503;border-color:#ffc860}button:focus-visible{outline:3px solid #ffd98a}</style>
+<h1>Sonidos del combate de El Estrellado</h1><p>Mejor con audífonos primero, y luego con el parlante del celular. La música tiene tres capas que entran según cómo va la pelea.</p>
+<h2>Música</h2><div class=f id=m><button data-m=v>Antes</button><button data-m=n>Nueva</button><button data-m="">Silencio</button></div><h2>Momento de la pelea</h2><div class=f id=k><button data-k=0>Empieza</button><button data-k=1>A mitad de vida</button><button data-k=2>A punto de caer</button></div>
+<h2>Efectos nuevos (hoy no hay ninguno)</h2><div class=f id=x>''' + ''.join(f'<button data-x={k}>{t}</button>' for k, t in FX) + '''</div>
+<script>const A=''' + json.dumps(A) + ''';let c,B={},g={},cual='',mom=0;
+async function abre(){if(!c){c=new AudioContext();await Promise.all(Object.keys(A).map(async k=>{B[k]=await c.decodeAudioData(Uint8Array.from(atob(A[k]),x=>x.charCodeAt(0)).buffer)}));for(const s of 'vn'){const t=c.currentTime+.05;for(let i=0;i<3;i++){const n=c.createBufferSource(),v=c.createGain();n.buffer=B[s+i];n.loop=true;v.gain.value=0;n.connect(v).connect(c.destination);n.start(t);g[s+i]=v}}}if(c.state!='running')await c.resume()}
+function pon(){for(const k in g){const v=k[0]==cual&&+k[1]<=mom?(k[1]=='0'?1:.9)*(k[0]=='v'?.4:1):0;g[k].gain.cancelScheduledValues(c.currentTime);g[k].gain.setTargetAtTime(v,c.currentTime,.25)}document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('on',!!cual&&b.dataset.m==cual));document.querySelectorAll('[data-k]').forEach(b=>b.classList.toggle('on',+b.dataset.k==mom))}
+document.onclick=async e=>{const b=e.target.closest('button');if(!b)return;await abre();const d=b.dataset;if('m' in d)cual=d.m;else if('k' in d)mom=+d.k;else{const n=c.createBufferSource(),v=c.createGain();v.gain.value=.9;n.buffer=B[d.x];n.connect(v).connect(c.destination);n.start()}pon()}</script></html>''')

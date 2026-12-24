@@ -35,6 +35,10 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // R8 borra clases que WorkManager y ML Kit buscan por nombre y la app
+            // se cierra al abrir. Sin compactar pesa un poco más, pero no falla.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

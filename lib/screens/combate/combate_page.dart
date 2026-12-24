@@ -12,12 +12,14 @@ import '../../models/enums.dart';
 import '../../models/monstruo.dart';
 import '../../models/nivel.dart';
 import '../../models/usuario.dart';
+import '../../services/enemigos_service.dart';
 import '../../services/firestore_service.dart';
 import '../../utils/avatares.dart';
 import '../../widgets/avatar_modular.dart';
 import '../../theme/app_theme.dart';
 import 'resultado_page.dart';
 import 'widgets/camara_ejercicio.dart';
+import 'widgets/enemigo_animado.dart';
 
 /// Pantalla del loop de combate: arena con el monstruo arriba,
 /// cámara con detección de ejercicio abajo. Cada rep válida golpea
@@ -35,6 +37,10 @@ class CombatePage extends StatefulWidget {
 class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
   final _firestore = FirestoreService();
   final _musicaCtrl = MusicaCombateController();
+  final _enemigosService = EnemigosService();
+
+  /// Enemigos del formato nuevo, por id. Los demás siguen con sus GIF.
+  final Map<String, EnemigoRedisenado> _redisenados = {};
 
   CombateController? _controller;
   Bioma? _bioma;
@@ -100,6 +106,14 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
         return;
       }
 
+      final cargaEnemigos = Future.wait([
+        for (final m in monstruosPorId.values)
+          if (!ReflejoJugador.esReflejo(m.id))
+            _enemigosService.cargar(m).then((e) {
+              if (e != null) _redisenados[m.id] = e;
+            }),
+      ]);
+
       // Música adaptativa por capas; el evento `silencio` la desactiva.
       if (!widget.nivel.eventos.contains(EventoNivel.silencio)) {
         final musicaId = widget.nivel.musicaIdOverride ?? bioma?.musicaId;
@@ -127,6 +141,8 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
         }
       }
 
+      await cargaEnemigos;
+
       final controller = CombateController(
         nivel: widget.nivel,
         monstruosPorId: monstruosPorId,
@@ -151,6 +167,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
       controller.addListener(_onCombateCambio);
       // Tener listas las animaciones evita el parpadeo del primer golpe.
       for (final m in monstruosPorId.values) {
+        if (_redisenados.containsKey(m.id)) continue;
         for (final url in m.animaciones.values) {
           if (url.isNotEmpty) {
             unawaited(
@@ -185,8 +202,10 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
     if (controller.versionGolpeMonstruo != _ultimaVersionGolpe) {
       _ultimaVersionGolpe = controller.versionGolpeMonstruo;
       _mostrandoDanioMonstruo = true;
+      // El golpe interrumpe el ataque: si no, este se reanudaba cortado.
+      _mostrandoAtaque = false;
       _timerDanio?.cancel();
-      _timerDanio = Timer(const Duration(milliseconds: 600), () {
+      _timerDanio = Timer(_duracion(m, 'damage', 600), () {
         if (mounted) setState(() => _mostrandoDanioMonstruo = false);
       });
     }
@@ -194,8 +213,9 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
     if (controller.versionAtaqueMonstruo != _ultimaVersionAtaque) {
       _ultimaVersionAtaque = controller.versionAtaqueMonstruo;
       _mostrandoAtaque = true;
+      _mostrandoDanioMonstruo = false;
       _timerAtaque?.cancel();
-      _timerAtaque = Timer(const Duration(milliseconds: 700), () {
+      _timerAtaque = Timer(_duracion(m, 'attack', 700), () {
         if (mounted) setState(() => _mostrandoAtaque = false);
       });
     }
@@ -205,7 +225,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
       _muriendo = controller.ultimoDerrotado;
       _mostrandoDanioMonstruo = false;
       _timerMuerte?.cancel();
-      _timerMuerte = Timer(const Duration(milliseconds: 1100), () {
+      _timerMuerte = Timer(_duracion(_muriendo, 'death', 1100), () {
         if (mounted) setState(() => _muriendo = null);
       });
     }
@@ -216,8 +236,10 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
       _navegado = true;
       _musicaCtrl.detener();
       // En la victoria, dejar ver la muerte del último enemigo antes de salir.
-      final espera = controller.fase == FaseCombate.victoria ? 1000 : 0;
-      _timerResultado = Timer(Duration(milliseconds: espera), () {
+      final espera = controller.fase == FaseCombate.victoria
+          ? _duracion(controller.ultimoDerrotado, 'death', 1000)
+          : Duration.zero;
+      _timerResultado = Timer(espera, () {
         if (!mounted) return;
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
@@ -236,6 +258,10 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
       });
     }
   }
+
+  Duration _duracion(MonstruoEnCombate? m, String accion, int porDefecto) =>
+      _redisenados[m?.base.id]?.animaciones[accion]?.duracion ??
+      Duration(milliseconds: porDefecto);
 
   Future<void> _iniciarCombate() async {
     _controller?.iniciar();
@@ -351,6 +377,17 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
         child: interior,
       ),
     );
+  }
+
+  Widget _enemigoRedisenado(MonstruoEnCombate m, EnemigoRedisenado enemigo) {
+    final (accion, version) = m.muerto
+        ? ('death', _ultimaVersionMuerte)
+        : _mostrandoDanioMonstruo
+        ? ('damage', _ultimaVersionGolpe)
+        : _mostrandoAtaque
+        ? ('attack', _ultimaVersionAtaque)
+        : ('idle', 0);
+    return EnemigoAnimado(enemigo: enemigo, accion: accion, version: version);
   }
 
   String _animacionMonstruo(MonstruoEnCombate m) {
@@ -513,6 +550,8 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
                   Expanded(
                     child: ReflejoJugador.esReflejo(m.base.id)
                         ? _avatarReflejo(m)
+                        : _redisenados[m.base.id] != null
+                        ? _enemigoRedisenado(m, _redisenados[m.base.id]!)
                         : Image.network(
                             _animacionMonstruo(m),
                             fit: BoxFit.contain,
@@ -1143,6 +1182,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
     _timerAtaque?.cancel();
     _timerMuerte?.cancel();
     _timerResultado?.cancel();
+    _enemigosService.cerrar();
     _controller?.removeListener(_onCombateCambio);
     _controller?.dispose();
     _musicaCtrl.dispose();

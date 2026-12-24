@@ -30,12 +30,16 @@ class Sentadilla implements Ejercicio {
   static const double _caderaArriba = 165;
   static const double _caderaAbajo = 95;
 
-  final _suavizador = SuavizadorExponencial(alpha: 0.5);
   final _maquina = MaquinaRepeticion(
-    antiRebote: const Duration(milliseconds: 450),
+    cicloMinimo: const Duration(milliseconds: 450),
   );
+  final _apoyo = VerificadorApoyo();
 
   double _progreso = 0;
+  String? _aviso;
+
+  @override
+  String? get avisoEncuadre => _aviso;
 
   @override
   double get progreso => _progreso;
@@ -51,7 +55,7 @@ class Sentadilla implements Ejercicio {
       ];
 
   @override
-  ResultadoRep procesarPose(Pose pose) {
+  ResultadoRep procesarPose(Pose pose, {DateTime? ahora}) {
     final angRodilla = PoseUtils.anguloBilateral(
       pose,
       aIzq: PoseLandmarkType.leftHip,
@@ -71,36 +75,55 @@ class Sentadilla implements Ejercicio {
       cDer: PoseLandmarkType.rightKnee,
     );
 
-    // Profundidad combinada: promedio de las articulaciones visibles. Una
-    // sentadilla real flexiona rodilla Y cadera; doblar solo una no basta.
-    final profs = <double>[];
-    if (angRodilla != null) {
-      profs.add((_rodillaArriba - angRodilla) / (_rodillaArriba - _rodillaAbajo));
+    // Hacen falta AMBAS articulaciones: con una sola, doblarla a tope
+    // fabricaría una rep falsa. Un frame incompleto se ignora (la máquina
+    // tolera huecos cortos) en vez de mezclar escalas distintas.
+    if (angRodilla == null || angCadera == null) {
+      _aviso = angRodilla == null
+          ? 'No veo tus piernas completas: aleja el celular'
+          : 'No veo tu torso: aleja el celular';
+      return ResultadoRep.ninguno;
     }
-    if (angCadera != null) {
-      profs.add((_caderaArriba - angCadera) / (_caderaArriba - _caderaAbajo));
+    _aviso = null;
+
+    final profRodilla =
+        (_rodillaArriba - angRodilla) / (_rodillaArriba - _rodillaAbajo);
+    final profCadera =
+        (_caderaArriba - angCadera) / (_caderaArriba - _caderaAbajo);
+    final prof = (profRodilla + profCadera) / 2;
+    _progreso = _maquina.progresoDe(prof);
+
+    _apoyo.agregar(
+      cuerpoY: PoseUtils.centroY(
+          pose, PoseLandmarkType.leftHip, PoseLandmarkType.rightHip),
+      apoyoY: PoseUtils.centroY(
+          pose, PoseLandmarkType.leftAnkle, PoseLandmarkType.rightAnkle),
+      escala: PoseUtils.distancia(
+              pose, PoseLandmarkType.leftKnee, PoseLandmarkType.leftAnkle) ??
+          PoseUtils.distancia(
+              pose, PoseLandmarkType.rightKnee, PoseLandmarkType.rightAnkle),
+    );
+
+    final resultado = _maquina.procesar(
+      prof,
+      ahora ?? DateTime.now(),
+      posturaValida: PoseUtils.cuerpoErguido(pose) ?? true,
+    );
+    if (resultado != ResultadoRep.ninguno) {
+      final plantados = _apoyo.apoyoFijo;
+      _apoyo.reset();
+      if (!plantados) return ResultadoRep.ninguno;
+    } else if (_maquina.enReposo) {
+      _apoyo.reset();
     }
-    if (profs.isEmpty) return ResultadoRep.ninguno;
-    final profCruda = profs.reduce((a, b) => a + b) / profs.length;
-
-    final profSuav = _suavizador.agregar(profCruda);
-    _progreso = _maquina.progresoDe(profCruda);
-
-    // Gate de cuerpo completo, exigido en el pico del movimiento:
-    // 1. El cuerpo debe estar erguido (de pie); horizontal (plancha) no cuenta.
-    // 2. AMBAS articulaciones (rodilla y cadera) deben ser visibles: con una
-    //    sola, doblar esa única articulación a tope fabricaría una rep falsa
-    //    (la defensa "doblar solo una no basta" solo opera si se ven las dos).
-    final erguido = PoseUtils.cuerpoErguido(pose) ?? true;
-    final ambasVisibles = angRodilla != null && angCadera != null;
-    return _maquina.procesar(profSuav, profCruda,
-        posturaValida: erguido && ambasVisibles);
+    return resultado;
   }
 
   @override
   void reset() {
     _progreso = 0;
+    _aviso = null;
     _maquina.reset();
-    _suavizador.reset();
+    _apoyo.reset();
   }
 }

@@ -34,9 +34,13 @@ class _HomeJugadorPageState extends State<HomeJugadorPage> {
   }
 
   Future<void> _recargarUsuario() async {
-    final usuario = await _firestore.obtenerUsuario(_usuario.uid);
-    if (usuario != null && mounted) {
-      setState(() => _usuario = usuario);
+    try {
+      final usuario = await _firestore.obtenerUsuario(_usuario.uid);
+      if (usuario != null && mounted) {
+        setState(() => _usuario = usuario);
+      }
+    } catch (_) {
+      // Sin conexión: se sigue con los datos que ya hay en memoria.
     }
   }
 

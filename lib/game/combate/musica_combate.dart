@@ -38,6 +38,8 @@ class MusicaCombateController {
     final urlInt = urlBase.replaceAll('_base.wav', '_intensidad.wav');
     final urlCli = urlBase.replaceAll('_base.wav', '_climax.wav');
     try {
+      // Sin el sufijo, las tres "capas" serían la misma pista sonando encima.
+      if (urlInt == urlBase) throw const FormatException('pista sin capas');
       await Future.wait([
         _players[0].setUrl(urlBase),
         _players[1].setUrl(urlInt),

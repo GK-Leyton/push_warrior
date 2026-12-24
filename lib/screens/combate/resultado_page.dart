@@ -164,11 +164,18 @@ class _ResultadoPageState extends State<ResultadoPage> {
                             ),
                           ),
                         ),
-                        if (_error != null)
+                        if (_error != null) ...[
                           Text(_error!,
                               textAlign: TextAlign.center,
-                              style: const TextStyle(color: AppTheme.peligro))
-                        else if (_resultado == null)
+                              style: const TextStyle(color: AppTheme.peligro)),
+                          TextButton(
+                            onPressed: () {
+                              setState(() => _error = null);
+                              _aplicarProgresion();
+                            },
+                            child: const Text('Reintentar'),
+                          ),
+                        ] else if (_resultado == null)
                           const Center(child: CircularProgressIndicator())
                         else ...[
                           _filaStat(Icons.auto_awesome, 'Experiencia',

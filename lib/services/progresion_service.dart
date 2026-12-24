@@ -88,7 +88,6 @@ class ProgresionService {
       perfectos: perfectos,
       victoria: victoria,
     );
-    await _firestore.registrarIntentoNivel(usuario.uid, intento);
 
     // El bonus (p.ej. flaqueza) solo aplica en victoria.
     final factorBonus = victoria ? (1 + bonusRecompensa) : 1.0;
@@ -99,14 +98,30 @@ class ProgresionService {
         victoria ? (nivel.monedas * factorBonus).round() : 0;
     final nivelAnterior = usuario.nivelJugador;
 
-    usuario.experiencia += xpGanada;
-    usuario.monedas += monedasGanadas;
-    usuario.nivelJugador = nivelPorXp(usuario.experiencia);
-    usuario.racha = _calcularRacha(usuario);
-    usuario.ultimoEntrenamiento = Timestamp.now();
-    if (victoria) usuario.nivelActualId = nivel.id;
+    final experiencia = usuario.experiencia + xpGanada;
+    final monedas = usuario.monedas + monedasGanadas;
+    final nivelJugador = nivelPorXp(experiencia);
+    final racha = _calcularRacha(usuario);
+    final ahora = Timestamp.now();
 
-    await _firestore.actualizarUsuario(usuario);
+    // Solo los campos de progresión: escribir el perfil entero pisaba cambios
+    // hechos en otro lado (avatar, rol) con la copia vieja en memoria.
+    await _firestore.guardarResultado(usuario.uid, intento, {
+      'experiencia': experiencia,
+      'monedas': monedas,
+      'nivel_jugador': nivelJugador,
+      'racha': racha,
+      'ultimo_entrenamiento': ahora,
+      if (victoria) 'nivel_actual_id': nivel.id,
+    });
+
+    // Se aplica en memoria solo si se guardó: así reintentar no duplica premios.
+    usuario.experiencia = experiencia;
+    usuario.monedas = monedas;
+    usuario.nivelJugador = nivelJugador;
+    usuario.racha = racha;
+    usuario.ultimoEntrenamiento = ahora;
+    if (victoria) usuario.nivelActualId = nivel.id;
 
     return ResultadoProgresion(
       xpGanada: xpGanada,
@@ -125,8 +140,9 @@ class ProgresionService {
     if (ultimo == null) return 1;
 
     final ahora = DateTime.now();
-    final hoy = DateTime(ahora.year, ahora.month, ahora.day);
-    final diaUltimo = DateTime(ultimo.year, ultimo.month, ultimo.day);
+    // UTC: con horario de verano un día local puede durar 23 h y perder racha.
+    final hoy = DateTime.utc(ahora.year, ahora.month, ahora.day);
+    final diaUltimo = DateTime.utc(ultimo.year, ultimo.month, ultimo.day);
     final dias = hoy.difference(diaUltimo).inDays;
 
     if (dias == 0) return usuario.racha == 0 ? 1 : usuario.racha;

@@ -16,6 +16,12 @@ class AdminMusicListPage extends StatefulWidget {
 
 class _AdminMusicListPageState extends State<AdminMusicListPage> {
 
+  // El reproductor puede avisar cuando la página ya se cerró.
+  @override
+  void setState(VoidCallback fn) {
+    if (mounted) super.setState(fn);
+  }
+
   List<Musica> musicas = [];
 
   bool cargando = true;
@@ -61,7 +67,7 @@ class _AdminMusicListPageState extends State<AdminMusicListPage> {
       } else {
 
         await player.setUrl(musica.url);
-        await player.play();
+        player.play();
 
         musicaReproduciendoId = musica.id;
 

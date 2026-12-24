@@ -32,7 +32,7 @@ class CombatePage extends StatefulWidget {
   State<CombatePage> createState() => _CombatePageState();
 }
 
-class _CombatePageState extends State<CombatePage> {
+class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
   final _firestore = FirestoreService();
   final _musicaCtrl = MusicaCombateController();
 
@@ -48,10 +48,29 @@ class _CombatePageState extends State<CombatePage> {
   int _ultimaVersionGolpe = 0;
   Timer? _timerDanio;
 
+  bool _mostrandoAtaque = false;
+  int _ultimaVersionAtaque = 0;
+  Timer? _timerAtaque;
+
+  /// Monstruo recién derrotado mientras se ve su animación de muerte.
+  MonstruoEnCombate? _muriendo;
+  int _ultimaVersionMuerte = 0;
+  Timer? _timerMuerte;
+  Timer? _timerResultado;
+  bool _pausaAbierta = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _cargar();
+  }
+
+  /// Si el jugador recibe una llamada o cambia de app, el combate se pausa: el
+  /// monstruo seguía atacando con la cámara apagada.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) _pausar();
   }
 
   Future<void> _cargar() async {
@@ -64,16 +83,20 @@ class _CombatePageState extends State<CombatePage> {
         // El enemigo final no vive en Firestore: es el reflejo del jugador,
         // generado a partir de su propio perfil.
         if (ReflejoJugador.esReflejo(encuentro.monstruoId)) {
-          monstruosPorId[encuentro.monstruoId] =
-              ReflejoJugador.crear(widget.usuario);
+          monstruosPorId[encuentro.monstruoId] = ReflejoJugador.crear(
+            widget.usuario,
+          );
           continue;
         }
         final monstruo = await _firestore.obtenerMonstruo(encuentro.monstruoId);
         if (monstruo != null) monstruosPorId[encuentro.monstruoId] = monstruo;
       }
+      if (!mounted) return;
       if (monstruosPorId.isEmpty) {
-        setState(() => _errorCarga =
-            'El nivel no tiene monstruos válidos. Revisa su configuración en el panel admin.');
+        setState(
+          () => _errorCarga =
+              'El nivel no tiene monstruos válidos. Revisa su configuración en el panel admin.',
+        );
         return;
       }
 
@@ -91,10 +114,13 @@ class _CombatePageState extends State<CombatePage> {
       // "Tus fantasmas": si el nivel lo usa, el promedio histórico de reps del
       // jugador endurece al enemigo. Solo se consulta cuando hace falta.
       int repsPromedio = 0;
-      final usaFantasmas = widget.nivel.encuentros
-          .any((e) => e.eventos.contains(EventoMonstruo.tusFantasmas));
+      final usaFantasmas = widget.nivel.encuentros.any(
+        (e) => e.eventos.contains(EventoMonstruo.tusFantasmas),
+      );
       if (usaFantasmas) {
-        final intentos = await _firestore.obtenerIntentosNivel(widget.usuario.uid);
+        final intentos = await _firestore.obtenerIntentosNivel(
+          widget.usuario.uid,
+        );
         if (intentos.isNotEmpty) {
           final suma = intentos.fold<int>(0, (s, it) => s + it.aciertos);
           repsPromedio = (suma / intentos.length).round();
@@ -108,16 +134,31 @@ class _CombatePageState extends State<CombatePage> {
         danioBaseJugador: widget.usuario.danioBase,
         repsPromedioHistorico: repsPromedio,
       );
-      controller.addListener(_onCombateCambio);
-
       for (final id in widget.nivel.ejerciciosCodigo) {
         final ejercicio = CatalogoEjercicios.crearPorId(id);
         if (ejercicio != null) _ejercicios[id] = ejercicio;
       }
       // Fallback si el nivel no trae ejercicios válidos.
-      _ejercicios.putIfAbsent('push_up', () => CatalogoEjercicios.crearPorId('push_up')!);
+      _ejercicios.putIfAbsent(
+        'push_up',
+        () => CatalogoEjercicios.crearPorId('push_up')!,
+      );
 
-      if (!mounted) return;
+      if (!mounted) {
+        controller.dispose();
+        return;
+      }
+      controller.addListener(_onCombateCambio);
+      // Tener listas las animaciones evita el parpadeo del primer golpe.
+      for (final m in monstruosPorId.values) {
+        for (final url in m.animaciones.values) {
+          if (url.isNotEmpty) {
+            unawaited(
+              precacheImage(NetworkImage(url), context, onError: (_, _) {}),
+            );
+          }
+        }
+      }
       setState(() {
         _bioma = bioma;
         _controller = controller;
@@ -134,7 +175,10 @@ class _CombatePageState extends State<CombatePage> {
     // Música adaptativa: cruzar capas según la vida del monstruo y del jugador.
     final m = controller.monstruoActual;
     if (m != null) {
-      _musicaCtrl.actualizarIntensidad(m.fraccionVida, controller.fraccionVidaJugador);
+      _musicaCtrl.actualizarIntensidad(
+        m.fraccionVida,
+        controller.fraccionVidaJugador,
+      );
     }
 
     // Mostrar brevemente la animación de daño cuando el monstruo recibe golpe.
@@ -147,25 +191,49 @@ class _CombatePageState extends State<CombatePage> {
       });
     }
 
+    if (controller.versionAtaqueMonstruo != _ultimaVersionAtaque) {
+      _ultimaVersionAtaque = controller.versionAtaqueMonstruo;
+      _mostrandoAtaque = true;
+      _timerAtaque?.cancel();
+      _timerAtaque = Timer(const Duration(milliseconds: 700), () {
+        if (mounted) setState(() => _mostrandoAtaque = false);
+      });
+    }
+
+    if (controller.versionMuerte != _ultimaVersionMuerte) {
+      _ultimaVersionMuerte = controller.versionMuerte;
+      _muriendo = controller.ultimoDerrotado;
+      _mostrandoDanioMonstruo = false;
+      _timerMuerte?.cancel();
+      _timerMuerte = Timer(const Duration(milliseconds: 1100), () {
+        if (mounted) setState(() => _muriendo = null);
+      });
+    }
+
     if (!_navegado &&
         (controller.fase == FaseCombate.victoria ||
             controller.fase == FaseCombate.derrota)) {
       _navegado = true;
       _musicaCtrl.detener();
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => ResultadoPage(
-            nivel: widget.nivel,
-            usuario: widget.usuario,
-            victoria: controller.fase == FaseCombate.victoria,
-            reps: controller.repsTotales,
-            perfectos: controller.repsPerfectas,
-            desaciertos: controller.repsFallidas,
-            duracionSegundos: controller.segundosTranscurridos,
-            bonusRecompensa: controller.flaquezaBonusFraccion,
+      // En la victoria, dejar ver la muerte del último enemigo antes de salir.
+      final espera = controller.fase == FaseCombate.victoria ? 1000 : 0;
+      _timerResultado = Timer(Duration(milliseconds: espera), () {
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => ResultadoPage(
+              nivel: widget.nivel,
+              usuario: widget.usuario,
+              victoria: controller.fase == FaseCombate.victoria,
+              reps: controller.repsTotales,
+              perfectos: controller.repsPerfectas,
+              desaciertos: controller.repsFallidas,
+              duracionSegundos: controller.segundosTranscurridos,
+              bonusRecompensa: controller.flaquezaBonusFraccion,
+            ),
           ),
-        ),
-      );
+        );
+      });
     }
   }
 
@@ -174,33 +242,40 @@ class _CombatePageState extends State<CombatePage> {
     _musicaCtrl.iniciar();
   }
 
-  void _pausar() {
+  Future<void> _pausar() async {
+    if (_pausaAbierta || _controller?.fase != FaseCombate.enCurso) return;
+    _pausaAbierta = true;
     _controller?.pausar();
     _musicaCtrl.pausar();
-    showDialog(
+    await showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Pausa'),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              Navigator.of(context).pop(); // abandona el combate
-            },
-            child: const Text('Abandonar'),
-          ),
-          FilledButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              _controller?.reanudar();
-              _musicaCtrl.reanudar();
-            },
-            child: const Text('Continuar'),
-          ),
-        ],
+      // Sin esto, "atrás" cerraba el diálogo y el combate quedaba congelado.
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('Pausa'),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                Navigator.of(context).pop(); // abandona el combate
+              },
+              child: const Text('Abandonar'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                _controller?.reanudar();
+                _musicaCtrl.reanudar();
+              },
+              child: const Text('Continuar'),
+            ),
+          ],
+        ),
       ),
     );
+    _pausaAbierta = false;
   }
 
   Ejercicio get _ejercicioActual {
@@ -235,8 +310,9 @@ class _CombatePageState extends State<CombatePage> {
       );
     } else {
       final tieneAvatar = usuario.avatarIcono.isNotEmpty;
-      final icono =
-          tieneAvatar ? Avatares.icono(usuario.avatarIcono) : Icons.person;
+      final icono = tieneAvatar
+          ? Avatares.icono(usuario.avatarIcono)
+          : Icons.person;
       interior = Icon(
         icono,
         size: lado * 0.5,
@@ -247,8 +323,11 @@ class _CombatePageState extends State<CombatePage> {
     final fondo = m.muerto
         ? AppTheme.superficie
         : (usuario.tieneAvatarModular
-            ? Colors.black.withValues(alpha: 0.35)
-            : Avatares.color(usuario.avatarColor, porDefecto: AppTheme.primario));
+              ? Colors.black.withValues(alpha: 0.35)
+              : Avatares.color(
+                  usuario.avatarColor,
+                  porDefecto: AppTheme.primario,
+                ));
 
     return Center(
       child: AnimatedContainer(
@@ -280,8 +359,10 @@ class _CombatePageState extends State<CombatePage> {
       url = m.base.animaciones['death'];
     } else if (_mostrandoDanioMonstruo) {
       url = m.base.animaciones['damage'];
+    } else if (_mostrandoAtaque) {
+      url = m.base.animaciones['attack'];
     }
-    url ??= m.base.animaciones['idle'];
+    if (url == null || url.isEmpty) url = m.base.animaciones['idle'];
     if (url == null || url.isEmpty) url = m.base.imagenPortada;
     return url;
   }
@@ -306,62 +387,78 @@ class _CombatePageState extends State<CombatePage> {
 
     final controller = _controller;
     if (controller == null) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: ListenableBuilder(
-        listenable: controller,
-        builder: (context, _) {
-          // Terremoto: sacude toda la escena (puramente visual).
-          final (sx, sy) = controller.sacudida;
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              Transform.translate(
-                offset: Offset(sx * 3, sy * 3),
-                child: Column(
-                  children: [
-                    Expanded(flex: 4, child: _buildArena(controller)),
-                    Expanded(flex: 5, child: _buildZonaCamara(controller)),
-                  ],
-                ),
-              ),
-              if (controller.oscuridadActiva)
-                IgnorePointer(
-                  child: Container(color: Colors.black.withValues(alpha: 0.55)),
-                ),
-              // Apagón: negro total intermitente sobre la escena.
-              if (controller.pantallaApagada)
-                const IgnorePointer(
-                  child: ColoredBox(color: Colors.black, child: SizedBox.expand()),
-                ),
-              // Tormenta: velo de distracción con destellos de relámpago.
-              if (controller.tormentaActiva)
-                IgnorePointer(
-                  child: Container(
-                    color: controller.tormentaDestello
-                        ? Colors.white.withValues(alpha: 0.35)
-                        : Colors.indigo.withValues(alpha: 0.12),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (salio, _) {
+        if (salio) return;
+        if (controller.fase == FaseCombate.preparado) {
+          Navigator.of(context).pop();
+        } else {
+          _pausar();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) {
+            // Terremoto: sacude toda la escena (puramente visual).
+            final (sx, sy) = controller.sacudida;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                Transform.translate(
+                  offset: Offset(sx * 3, sy * 3),
+                  child: Column(
+                    children: [
+                      Expanded(flex: 4, child: _buildArena(controller)),
+                      Expanded(flex: 5, child: _buildZonaCamara(controller)),
+                    ],
                   ),
                 ),
-              // Telegrafiado: aviso central con cuenta atrás (esquivar / quieto).
-              if (controller.telegrafiadoActivo) _buildTelegrafiado(controller),
-              if (controller.mostrarBotonRendirse) _buildBotonFlaqueza(controller),
-              if (controller.fase == FaseCombate.preparado)
-                _buildOverlayInicio(controller),
-            ],
-          );
-        },
+                if (controller.oscuridadActiva)
+                  IgnorePointer(
+                    child: Container(
+                      color: Colors.black.withValues(alpha: 0.55),
+                    ),
+                  ),
+                // Apagón: negro total intermitente sobre la escena.
+                if (controller.pantallaApagada)
+                  const IgnorePointer(
+                    child: ColoredBox(
+                      color: Colors.black,
+                      child: SizedBox.expand(),
+                    ),
+                  ),
+                // Tormenta: velo de distracción con destellos de relámpago.
+                if (controller.tormentaActiva)
+                  IgnorePointer(
+                    child: Container(
+                      color: controller.tormentaDestello
+                          ? Colors.white.withValues(alpha: 0.35)
+                          : Colors.indigo.withValues(alpha: 0.12),
+                    ),
+                  ),
+                // Telegrafiado: aviso central con cuenta atrás (esquivar / quieto).
+                if (controller.telegrafiadoActivo)
+                  _buildTelegrafiado(controller),
+                if (controller.mostrarBotonRendirse)
+                  _buildBotonFlaqueza(controller),
+                if (controller.fase == FaseCombate.preparado)
+                  _buildOverlayInicio(controller),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
 
   Widget _buildArena(CombateController controller) {
-    final m = controller.monstruoActual;
+    final m = _muriendo ?? controller.monstruoActual;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -391,8 +488,11 @@ class _CombatePageState extends State<CombatePage> {
                   children: [
                     IconButton(
                       onPressed: _pausar,
-                      icon: const Icon(Icons.pause_circle_outline,
-                          color: Colors.white, size: 30),
+                      icon: const Icon(
+                        Icons.pause_circle_outline,
+                        color: Colors.white,
+                        size: 30,
+                      ),
                     ),
                     Expanded(
                       child: Text(
@@ -400,9 +500,10 @@ class _CombatePageState extends State<CombatePage> {
                         textAlign: TextAlign.center,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold),
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                     _chipTiempo(controller),
@@ -417,9 +518,10 @@ class _CombatePageState extends State<CombatePage> {
                             fit: BoxFit.contain,
                             gaplessPlayback: true,
                             errorBuilder: (_, _, _) => const Icon(
-                                Icons.bug_report,
-                                color: AppTheme.jade,
-                                size: 64),
+                              Icons.bug_report,
+                              color: AppTheme.jade,
+                              size: 64,
+                            ),
                           ),
                   ),
                   Row(
@@ -428,12 +530,20 @@ class _CombatePageState extends State<CombatePage> {
                       if (m.inmune)
                         const Padding(
                           padding: EdgeInsets.only(right: 8),
-                          child: Icon(Icons.shield, color: AppTheme.teal, size: 18),
+                          child: Icon(
+                            Icons.shield,
+                            color: AppTheme.teal,
+                            size: 18,
+                          ),
                         ),
                       if (m.furiaActiva)
                         const Padding(
                           padding: EdgeInsets.only(right: 8),
-                          child: Icon(Icons.whatshot, color: AppTheme.peligro, size: 18),
+                          child: Icon(
+                            Icons.whatshot,
+                            color: AppTheme.peligro,
+                            size: 18,
+                          ),
                         ),
                       Flexible(
                         child: Text(
@@ -441,7 +551,9 @@ class _CombatePageState extends State<CombatePage> {
                           '  (${controller.encuentroActualNumero}/${controller.totalEncuentros})',
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              color: Colors.white, fontWeight: FontWeight.w600),
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ],
@@ -450,14 +562,15 @@ class _CombatePageState extends State<CombatePage> {
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: _chipEvento(
-                          Icons.auto_mode, 'Fase: ${controller.faseActualEtiqueta}'),
+                        Icons.auto_mode,
+                        'Fase: ${controller.faseActualEtiqueta}',
+                      ),
                     ),
                   const SizedBox(height: 10),
                   _barraVida(
                     fraccion: m.fraccionVida,
                     color: AppTheme.peligro,
-                    texto:
-                        '${m.vida.ceil()} / ${m.vidaMax.ceil()}',
+                    texto: '${m.vida.ceil()} / ${m.vidaMax.ceil()}',
                   ),
                   const SizedBox(height: 10),
                   _chipsEventos(controller, m),
@@ -499,15 +612,20 @@ class _CombatePageState extends State<CombatePage> {
       decoration: BoxDecoration(
         color: AppTheme.superficie.withValues(alpha: 0.78),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.celadon.withValues(alpha: 0.4), width: 1),
+        border: Border.all(
+          color: AppTheme.celadon.withValues(alpha: 0.4),
+          width: 1,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icono, size: 13, color: AppTheme.celadon),
           const SizedBox(width: 6),
-          Text(etiqueta,
-              style: const TextStyle(color: Colors.white, fontSize: 11)),
+          Text(
+            etiqueta,
+            style: const TextStyle(color: Colors.white, fontSize: 11),
+          ),
         ],
       ),
     );
@@ -515,55 +633,99 @@ class _CombatePageState extends State<CombatePage> {
 
   IconData _iconoEventoNivel(EventoNivel e) {
     switch (e) {
-      case EventoNivel.oscuridad:       return Icons.nightlight_round;
-      case EventoNivel.tormenta:        return Icons.thunderstorm;
-      case EventoNivel.cronometro:      return Icons.timer;
-      case EventoNivel.poseEspejada:    return Icons.flip;
-      case EventoNivel.silencio:        return Icons.music_off;
-      case EventoNivel.cambioEjercicio: return Icons.swap_horiz;
-      case EventoNivel.ventisca:        return Icons.ac_unit;
-      case EventoNivel.velocidadLuz:    return Icons.bolt;
-      case EventoNivel.metronomo:       return Icons.av_timer;
-      case EventoNivel.crescendo:       return Icons.trending_up;
-      case EventoNivel.intervalos:      return Icons.repeat;
-      case EventoNivel.sobrecarga:      return Icons.battery_charging_full;
-      case EventoNivel.berserker:       return Icons.bloodtype;
-      case EventoNivel.cargaExplosiva:  return Icons.flash_on;
-      case EventoNivel.calentamiento:   return Icons.thermostat;
-      case EventoNivel.nieblaToxica:    return Icons.cloud;
-      case EventoNivel.apagon:          return Icons.flash_off;
-      case EventoNivel.terremoto:       return Icons.vibration;
-      case EventoNivel.flaqueza:        return Icons.psychology;
-      case EventoNivel.comboPerfecto:   return Icons.stars;
-      case EventoNivel.segundoAliento:  return Icons.favorite;
-      case EventoNivel.pausaObligada:   return Icons.front_hand;
-      case EventoNivel.feedbackMentiroso: return Icons.visibility_off;
+      case EventoNivel.oscuridad:
+        return Icons.nightlight_round;
+      case EventoNivel.tormenta:
+        return Icons.thunderstorm;
+      case EventoNivel.cronometro:
+        return Icons.timer;
+      case EventoNivel.poseEspejada:
+        return Icons.flip;
+      case EventoNivel.silencio:
+        return Icons.music_off;
+      case EventoNivel.cambioEjercicio:
+        return Icons.swap_horiz;
+      case EventoNivel.ventisca:
+        return Icons.ac_unit;
+      case EventoNivel.velocidadLuz:
+        return Icons.bolt;
+      case EventoNivel.metronomo:
+        return Icons.av_timer;
+      case EventoNivel.crescendo:
+        return Icons.trending_up;
+      case EventoNivel.intervalos:
+        return Icons.repeat;
+      case EventoNivel.sobrecarga:
+        return Icons.battery_charging_full;
+      case EventoNivel.berserker:
+        return Icons.bloodtype;
+      case EventoNivel.cargaExplosiva:
+        return Icons.flash_on;
+      case EventoNivel.calentamiento:
+        return Icons.thermostat;
+      case EventoNivel.nieblaToxica:
+        return Icons.cloud;
+      case EventoNivel.apagon:
+        return Icons.flash_off;
+      case EventoNivel.terremoto:
+        return Icons.vibration;
+      case EventoNivel.flaqueza:
+        return Icons.psychology;
+      case EventoNivel.comboPerfecto:
+        return Icons.stars;
+      case EventoNivel.segundoAliento:
+        return Icons.favorite;
+      case EventoNivel.pausaObligada:
+        return Icons.front_hand;
+      case EventoNivel.feedbackMentiroso:
+        return Icons.visibility_off;
     }
   }
 
   IconData _iconoEventoMonstruo(EventoMonstruo e) {
     switch (e) {
-      case EventoMonstruo.furia:             return Icons.whatshot;
-      case EventoMonstruo.escudo:            return Icons.shield;
-      case EventoMonstruo.regeneracion:      return Icons.healing;
-      case EventoMonstruo.enrageProgresivo:  return Icons.speed;
-      case EventoMonstruo.contraataque:      return Icons.replay;
-      case EventoMonstruo.inmunidadTemporal: return Icons.shield_moon;
-      case EventoMonstruo.multiplicacion:    return Icons.copy_all;
-      case EventoMonstruo.curacionSagrada:   return Icons.auto_awesome;
-      case EventoMonstruo.quebrantable:      return Icons.lock;
-      case EventoMonstruo.ecoMaldito:        return Icons.graphic_eq;
-      case EventoMonstruo.vampiro:           return Icons.water_drop;
-      case EventoMonstruo.espinas:           return Icons.grass;
-      case EventoMonstruo.corazaAlterna:     return Icons.security;
-      case EventoMonstruo.fenix:             return Icons.flare;
-      case EventoMonstruo.enjambre:          return Icons.grain;
-      case EventoMonstruo.lasDesgracias:     return Icons.sentiment_very_dissatisfied;
-      case EventoMonstruo.tusFantasmas:      return Icons.person_search;
-      case EventoMonstruo.ataqueTelegrafiado:return Icons.crisis_alert;
-      case EventoMonstruo.adaptacion:        return Icons.psychology_alt;
-      case EventoMonstruo.refuerzos:         return Icons.groups;
-      case EventoMonstruo.economia:          return Icons.savings;
+      case EventoMonstruo.furia:
+        return Icons.whatshot;
+      case EventoMonstruo.escudo:
+        return Icons.shield;
+      case EventoMonstruo.regeneracion:
+        return Icons.healing;
+      case EventoMonstruo.enrageProgresivo:
+        return Icons.speed;
+      case EventoMonstruo.contraataque:
+        return Icons.replay;
+      case EventoMonstruo.inmunidadTemporal:
+        return Icons.shield_moon;
+      case EventoMonstruo.multiplicacion:
+        return Icons.copy_all;
+      case EventoMonstruo.curacionSagrada:
+        return Icons.auto_awesome;
+      case EventoMonstruo.quebrantable:
+        return Icons.lock;
+      case EventoMonstruo.ecoMaldito:
+        return Icons.graphic_eq;
+      case EventoMonstruo.vampiro:
+        return Icons.water_drop;
+      case EventoMonstruo.espinas:
+        return Icons.grass;
+      case EventoMonstruo.corazaAlterna:
+        return Icons.security;
+      case EventoMonstruo.fenix:
+        return Icons.flare;
+      case EventoMonstruo.enjambre:
+        return Icons.grain;
+      case EventoMonstruo.lasDesgracias:
+        return Icons.sentiment_very_dissatisfied;
+      case EventoMonstruo.tusFantasmas:
+        return Icons.person_search;
+      case EventoMonstruo.ataqueTelegrafiado:
+        return Icons.crisis_alert;
+      case EventoMonstruo.adaptacion:
+        return Icons.psychology_alt;
+      case EventoMonstruo.refuerzos:
+        return Icons.groups;
+      case EventoMonstruo.economia:
+        return Icons.savings;
     }
   }
 
@@ -628,35 +790,45 @@ class _CombatePageState extends State<CombatePage> {
           ),
           onPressed: () => _confirmarRendirse(controller),
           icon: const Icon(Icons.flag),
-          label: const Text('Rendirse', style: TextStyle(fontWeight: FontWeight.bold)),
+          label: const Text(
+            'Rendirse',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
         ),
       ),
     );
   }
 
-  void _confirmarRendirse(CombateController controller) {
-    showDialog(
+  Future<void> _confirmarRendirse(CombateController controller) async {
+    if (_pausaAbierta || controller.fase != FaseCombate.enCurso) return;
+    // Pausado mientras decide: si el combate terminaba con este diálogo abierto,
+    // la pantalla de resultado reemplazaba al diálogo y no al combate.
+    _pausaAbierta = true;
+    controller.pausar();
+    final rendirse = await showDialog<bool>(
       context: context,
+      barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
         title: const Text('¿Rendirse?'),
         content: const Text(
-            'Si aguantas sin rendirte ganarás recompensa extra. ¿Seguro que quieres abandonar?'),
+          'Si aguantas sin rendirte ganarás recompensa extra. ¿Seguro que quieres abandonar?',
+        ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
             child: const Text('Seguir luchando'),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: AppTheme.peligro),
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              controller.rendirse();
-            },
+            onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('Rendirse'),
           ),
         ],
       ),
     );
+    _pausaAbierta = false;
+    if (!mounted) return;
+    rendirse == true ? controller.rendirse() : controller.reanudar();
   }
 
   /// Indicadores en vivo de los eventos de riesgo/recompensa del jugador
@@ -666,23 +838,44 @@ class _CombatePageState extends State<CombatePage> {
     final chips = <Widget>[];
     if (activos.contains(EventoNivel.sobrecarga) &&
         controller.comboSobrecarga > 1.0) {
-      chips.add(_chipVivo(Icons.battery_charging_full,
-          'x${controller.comboSobrecarga.toStringAsFixed(1)}', AppTheme.celadon));
+      chips.add(
+        _chipVivo(
+          Icons.battery_charging_full,
+          'x${controller.comboSobrecarga.toStringAsFixed(1)}',
+          AppTheme.celadon,
+        ),
+      );
     }
     if (activos.contains(EventoNivel.cargaExplosiva) &&
         controller.cargaActual > 0) {
-      chips.add(_chipVivo(Icons.flash_on,
-          '${controller.cargaActual}/${controller.cargaTope}', AppTheme.celadon));
+      chips.add(
+        _chipVivo(
+          Icons.flash_on,
+          '${controller.cargaActual}/${controller.cargaTope}',
+          AppTheme.celadon,
+        ),
+      );
     }
     if (activos.contains(EventoNivel.intervalos)) {
-      chips.add(controller.enFaseEsprint
-          ? _chipVivo(Icons.local_fire_department, 'ESPRINT', AppTheme.peligro)
-          : _chipVivo(Icons.self_improvement, 'DESCANSO', AppTheme.teal));
+      chips.add(
+        controller.enFaseEsprint
+            ? _chipVivo(
+                Icons.local_fire_department,
+                'ESPRINT',
+                AppTheme.peligro,
+              )
+            : _chipVivo(Icons.self_improvement, 'DESCANSO', AppTheme.teal),
+      );
     }
     if (activos.contains(EventoNivel.comboPerfecto) &&
         controller.comboPerfecto > 0) {
-      chips.add(_chipVivo(
-          Icons.stars, '${controller.comboPerfecto} perfectas', AppTheme.celadon));
+      chips.add(
+        _chipVivo(
+          Icons.stars,
+          '${controller.comboPerfecto} perfectas',
+          AppTheme.celadon,
+        ),
+      );
     }
     if (chips.isEmpty) return const SizedBox.shrink();
     return Padding(
@@ -704,9 +897,14 @@ class _CombatePageState extends State<CombatePage> {
         children: [
           Icon(icono, size: 14, color: color),
           const SizedBox(width: 6),
-          Text(texto,
-              style: TextStyle(
-                  color: color, fontSize: 12, fontWeight: FontWeight.bold)),
+          Text(
+            texto,
+            style: TextStyle(
+              color: color,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );
@@ -724,15 +922,20 @@ class _CombatePageState extends State<CombatePage> {
             : AppTheme.superficie.withValues(alpha: 0.78),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-            color: (urgente ? AppTheme.peligro : AppTheme.celadon)
-                .withValues(alpha: 0.4),
-            width: 1),
+          color: (urgente ? AppTheme.peligro : AppTheme.celadon).withValues(
+            alpha: 0.4,
+          ),
+          width: 1,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(restantes != null ? Icons.timer : Icons.schedule,
-              color: Colors.white, size: 16),
+          Icon(
+            restantes != null ? Icons.timer : Icons.schedule,
+            color: Colors.white,
+            size: 16,
+          ),
           const SizedBox(width: 4),
           Text(
             '${(segundos ~/ 60).toString().padLeft(2, '0')}:${(segundos % 60).toString().padLeft(2, '0')}',
@@ -767,19 +970,23 @@ class _CombatePageState extends State<CombatePage> {
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 6),
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: AppTheme.superficie.withValues(alpha: 0.82),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                          color: AppTheme.celadon.withValues(alpha: 0.4),
-                          width: 1),
+                        color: AppTheme.celadon.withValues(alpha: 0.4),
+                        width: 1,
+                      ),
                     ),
                     child: Text(
                       controller.ultimoEvento,
                       style: const TextStyle(
-                          color: AppTheme.celadon,
-                          fontWeight: FontWeight.bold),
+                        color: AppTheme.celadon,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ),
@@ -787,18 +994,23 @@ class _CombatePageState extends State<CombatePage> {
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 8),
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
                       color: AppTheme.superficie.withValues(alpha: 0.82),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                          color: AppTheme.celadon.withValues(alpha: 0.35),
-                          width: 1),
+                        color: AppTheme.celadon.withValues(alpha: 0.35),
+                        width: 1,
+                      ),
                     ),
                     child: Text(
                       '${info?.nombre ?? controller.ejercicioActualId} · ${controller.repsTotales} reps',
                       style: const TextStyle(
-                          color: Colors.white, fontWeight: FontWeight.w600),
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -862,9 +1074,10 @@ class _CombatePageState extends State<CombatePage> {
                 widget.nivel.nombre,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold),
+                  color: Colors.white,
+                  fontSize: 28,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               const SizedBox(height: 12),
               Text(
@@ -892,8 +1105,9 @@ class _CombatePageState extends State<CombatePage> {
                         label: Text(evento.etiqueta),
                         backgroundColor: AppTheme.superficieAlta,
                         side: BorderSide(
-                            color: AppTheme.celadon.withValues(alpha: 0.4),
-                            width: 1),
+                          color: AppTheme.celadon.withValues(alpha: 0.4),
+                          width: 1,
+                        ),
                         labelStyle: const TextStyle(color: Colors.white),
                       ),
                   ],
@@ -910,8 +1124,10 @@ class _CombatePageState extends State<CombatePage> {
               const SizedBox(height: 12),
               TextButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Volver',
-                    style: TextStyle(color: AppTheme.jade)),
+                child: const Text(
+                  'Volver',
+                  style: TextStyle(color: AppTheme.jade),
+                ),
               ),
             ],
           ),
@@ -922,7 +1138,11 @@ class _CombatePageState extends State<CombatePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timerDanio?.cancel();
+    _timerAtaque?.cancel();
+    _timerMuerte?.cancel();
+    _timerResultado?.cancel();
     _controller?.removeListener(_onCombateCambio);
     _controller?.dispose();
     _musicaCtrl.dispose();

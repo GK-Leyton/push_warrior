@@ -281,6 +281,14 @@ class CombateController extends ChangeNotifier {
   int versionGolpeMonstruo = 0;
   int versionGolpeJugador = 0;
 
+  /// Se incrementa cada vez que el monstruo lanza un ataque (animación attack).
+  int versionAtaqueMonstruo = 0;
+
+  /// Último monstruo derrotado y su contador, para mostrar su muerte: cuando la
+  /// UI se entera, [monstruoActual] ya es el siguiente (o null).
+  MonstruoEnCombate? ultimoDerrotado;
+  int versionMuerte = 0;
+
   /// Eventos de nivel ACTIVOS ahora mismo. Igual a `nivel.eventos` salvo que el
   /// motor de fases añada eventos de la fase vigente. Las comprobaciones de
   /// runtime usan este conjunto, no `nivel.eventos` directamente.
@@ -474,7 +482,7 @@ class CombateController extends ChangeNotifier {
 
   /// Acción del botón de flaqueza: rendirse pierde el bonus y abandona.
   void rendirse() {
-    if (fase != FaseCombate.enCurso) return;
+    if (fase != FaseCombate.enCurso && fase != FaseCombate.pausado) return;
     bonusFlaquezaVigente = false;
     ultimoEvento = '🏳️ Te has rendido';
     _terminar(FaseCombate.derrota);
@@ -607,6 +615,7 @@ class CombateController extends ChangeNotifier {
     if (_telegrafiadoActivo && _telegrafiadoTipo == _TipoTelegrafiado.quieto) {
       _segundosSinRep = 0;
       repsTotales++;
+      if (resultado == ResultadoRep.perfecta) repsPerfectas++;
       _comboPerfecto = 0;
       _esPrimeraRepEncuentro = false; // no eximir del tempo a la siguiente rep
       final frac = _intensidadNivel(EventoNivel.pausaObligada, pausaObligadaDanioDefault);
@@ -887,6 +896,8 @@ class CombateController extends ChangeNotifier {
       return;
     }
 
+    ultimoDerrotado = m;
+    versionMuerte++;
     _indiceEncuentro++;
     if (_indiceEncuentro >= _cola.length) {
       _terminar(FaseCombate.victoria);
@@ -1107,6 +1118,7 @@ class CombateController extends ChangeNotifier {
               final dmg = max(1, (vidaMaxJugador * frac).round());
               vidaJugador -= dmg;
               versionGolpeJugador++;
+              versionAtaqueMonstruo++;
               ultimoEvento = '💥 ¡${m.base.nombre} te golpea! -$dmg';
               if (vidaJugador <= 0) {
                 _terminar(FaseCombate.derrota);
@@ -1237,6 +1249,7 @@ class CombateController extends ChangeNotifier {
     _acumuladorAtaque += m.velocidadEfectiva * dt;
     while (_acumuladorAtaque >= 1 && fase == FaseCombate.enCurso) {
       _acumuladorAtaque -= 1;
+      versionAtaqueMonstruo++;
       final ataque = _calculadora.ataqueMonstruo(
         ataque: m.ataqueEfectivo,
         critProb: m.base.critProb,

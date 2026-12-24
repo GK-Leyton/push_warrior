@@ -36,14 +36,21 @@ class PushUp implements Ejercicio {
   // horizontal) con la cadera casi recta (no sentado ni en cuclillas).
   static const double _planchaCaderaMin = 135;
 
-  final _suavizadorAngulo = SuavizadorExponencial(alpha: 0.5);
-  final _suavizadorRatio = SuavizadorExponencial(alpha: 0.5);
-  final _maquina = MaquinaRepeticion(
-    antiRebote: const Duration(milliseconds: 350),
-  );
+  /// Fracción de frames del ciclo sin ángulo de codo a partir de la cual se
+  /// acepta la métrica de respaldo.
+  static const double _fraccionSinAngulo = 0.3;
+
+  final _maquina = MaquinaRepeticion();
+  final _maquinaRespaldo = MaquinaRepeticion();
+  final _apoyo = VerificadorApoyo();
 
   double _progreso = 0;
-  String? _fuenteAnterior; // 'angulo' | 'ratio': fuente usada el frame anterior
+  int _frames = 0;
+  int _framesSinAngulo = 0;
+  String? _aviso;
+
+  @override
+  String? get avisoEncuadre => _aviso;
 
   @override
   double get progreso => _progreso;
@@ -59,7 +66,8 @@ class PushUp implements Ejercicio {
       ];
 
   @override
-  ResultadoRep procesarPose(Pose pose) {
+  ResultadoRep procesarPose(Pose pose, {DateTime? ahora}) {
+    final t = ahora ?? DateTime.now();
     final angulo = PoseUtils.anguloBilateral(
       pose,
       aIzq: PoseLandmarkType.leftShoulder,
@@ -69,35 +77,67 @@ class PushUp implements Ejercicio {
       bDer: PoseLandmarkType.rightElbow,
       cDer: PoseLandmarkType.rightWrist,
     );
+    final ratio = _ratioCaidaHombro(pose);
+    _aviso = angulo == null && ratio == null
+        ? 'No veo tus brazos: aleja o baja el celular'
+        : null;
+    if (angulo == null && ratio == null) return ResultadoRep.ninguno;
 
-    double profCruda, profSuav;
-    final String fuente;
+    final postura = _esPlancha(pose);
+    _frames++;
+    if (angulo == null) _framesSinAngulo++;
+    _apoyo.agregar(
+      cuerpoY: PoseUtils.centroY(
+          pose, PoseLandmarkType.leftShoulder, PoseLandmarkType.rightShoulder),
+      apoyoY: PoseUtils.centroY(
+          pose, PoseLandmarkType.leftWrist, PoseLandmarkType.rightWrist),
+      escala: PoseUtils.distancia(
+          pose, PoseLandmarkType.leftShoulder, PoseLandmarkType.leftElbow) ??
+          PoseUtils.distancia(pose, PoseLandmarkType.rightShoulder,
+              PoseLandmarkType.rightElbow),
+    );
+
+    // Las dos métricas miden cosas distintas, así que cada una lleva su propia
+    // máquina: mezclarlas en una sola fabricaba saltos de profundidad falsos.
+    var principal = ResultadoRep.ninguno;
+    var respaldo = ResultadoRep.ninguno;
+    if (ratio != null) {
+      final prof = (ratio - _ratioArriba) / (_ratioAbajo - _ratioArriba);
+      if (angulo == null) _progreso = _maquinaRespaldo.progresoDe(prof);
+      respaldo = _maquinaRespaldo.procesar(prof, t, posturaValida: postura);
+    }
     if (angulo != null) {
-      fuente = 'angulo';
-      final aSuav = _suavizadorAngulo.agregar(angulo);
-      // Sin clamp superior: ángulos por debajo de _anguloAbajo dan profundidad >1.
-      profSuav = (_anguloArriba - aSuav) / (_anguloArriba - _anguloAbajo);
-      profCruda = (_anguloArriba - angulo) / (_anguloArriba - _anguloAbajo);
-    } else {
-      final ratio = _ratioCaidaHombro(pose);
-      if (ratio == null) return ResultadoRep.ninguno;
-      fuente = 'ratio';
-      final rSuav = _suavizadorRatio.agregar(ratio);
-      profSuav = (rSuav - _ratioArriba) / (_ratioAbajo - _ratioArriba);
-      profCruda = (ratio - _ratioArriba) / (_ratioAbajo - _ratioArriba);
+      final prof = (_anguloArriba - angulo) / (_anguloArriba - _anguloAbajo);
+      _progreso = _maquina.progresoDe(prof);
+      principal = _maquina.procesar(prof, t, posturaValida: postura);
     }
 
-    _progreso = _maquina.progresoDe(profCruda);
-
-    // Al cambiar de fuente (ángulo↔ratio miden cosas distintas), este frame no
-    // decide: el suavizador destino ya quedó sembrado arriba y el siguiente frame
-    // ya será continuo. Evita falsos fallidos/perfectas por el salto de escala.
-    if (_fuenteAnterior != null && _fuenteAnterior != fuente) {
-      _fuenteAnterior = fuente;
-      return ResultadoRep.ninguno;
+    var resultado = principal;
+    if (resultado == ResultadoRep.ninguno &&
+        (respaldo == ResultadoRep.normal ||
+            respaldo == ResultadoRep.perfecta) &&
+        _framesSinAngulo >= _frames * _fraccionSinAngulo) {
+      // El codo no se vio en buena parte del ciclo: decide el respaldo, que es
+      // menos preciso y por eso nunca otorga "perfecta".
+      resultado = ResultadoRep.normal;
+      _maquina.anularCiclo();
     }
-    _fuenteAnterior = fuente;
-    return _maquina.procesar(profSuav, profCruda, posturaValida: _esPlancha(pose));
+    if (resultado != ResultadoRep.ninguno) {
+      if (principal != ResultadoRep.ninguno) _maquinaRespaldo.anularCiclo();
+      final plantadas = _apoyo.apoyoFijo;
+      _reiniciarEvidencia();
+      // Se movieron las manos y no el cuerpo: no es una flexión.
+      if (!plantadas) return ResultadoRep.ninguno;
+    } else if (_maquina.enReposo && angulo != null) {
+      _reiniciarEvidencia();
+    }
+    return resultado;
+  }
+
+  void _reiniciarEvidencia() {
+    _frames = 0;
+    _framesSinAngulo = 0;
+    _apoyo.reset();
   }
 
   /// Gate de cuerpo completo: una flexión real se hace en PLANCHA, es decir el
@@ -158,9 +198,9 @@ class PushUp implements Ejercicio {
   @override
   void reset() {
     _progreso = 0;
-    _fuenteAnterior = null;
+    _aviso = null;
     _maquina.reset();
-    _suavizadorAngulo.reset();
-    _suavizadorRatio.reset();
+    _maquinaRespaldo.reset();
+    _reiniciarEvidencia();
   }
 }

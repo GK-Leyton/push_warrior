@@ -22,6 +22,12 @@ class CrearMusicaView extends StatefulWidget {
 
 class _CrearMusicaViewState extends State<CrearMusicaView> {
 
+  // El reproductor puede avisar cuando la página ya se cerró.
+  @override
+  void setState(VoidCallback fn) {
+    if (mounted) super.setState(fn);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -107,7 +113,7 @@ class _CrearMusicaViewState extends State<CrearMusicaView> {
 
         await player.setFilePath(musicaSeleccionada!.path);
 
-        await player.play();
+        player.play();
 
         setState(() {
           reproduciendo = true;

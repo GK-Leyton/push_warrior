@@ -41,6 +41,7 @@ class _AdminNivelDetailPageState extends State<AdminNivelDetailPage> {
   late Set<String> _ejerciciosSeleccionados;
   late Set<EventoNivel> _eventosSeleccionados;
   late List<EncuentroMonstruo> _encuentros;
+  late List<Key> _clavesEncuentro; // identidad estable al borrar del medio
 
   @override
   void initState() {
@@ -61,6 +62,7 @@ class _AdminNivelDetailPageState extends State<AdminNivelDetailPage> {
     _ejerciciosSeleccionados = n.ejerciciosCodigo.toSet();
     _eventosSeleccionados = n.eventos.toSet();
     _encuentros = List<EncuentroMonstruo>.from(n.encuentros);
+    _clavesEncuentro = [for (final _ in _encuentros) UniqueKey()];
 
     cargarDatos();
   }
@@ -85,6 +87,7 @@ class _AdminNivelDetailPageState extends State<AdminNivelDetailPage> {
     }
     setState(() {
       _encuentros.add(EncuentroMonstruo(monstruoId: monstruos.first.id));
+      _clavesEncuentro.add(UniqueKey());
     });
   }
 
@@ -104,6 +107,8 @@ class _AdminNivelDetailPageState extends State<AdminNivelDetailPage> {
         multVidaJugador: double.tryParse(multVidaJugadorController.text) ?? 1.0,
         multDanioJugador: double.tryParse(multDanioJugadorController.text) ?? 1.0,
         eventos: _eventosSeleccionados.toList(),
+        // Esta pantalla no edita las intensidades: conservarlas al guardar.
+        eventosConfig: widget.nivel.eventosConfig,
         experiencia: int.tryParse(experienciaController.text) ?? 0,
         monedas: int.tryParse(monedasController.text) ?? 0,
         nivelMinimoJugador: int.tryParse(nivelMinimoController.text) ?? 0,
@@ -215,12 +220,15 @@ class _AdminNivelDetailPageState extends State<AdminNivelDetailPage> {
             const _Titulo("Monstruos del nivel"),
             ...List.generate(_encuentros.length, (i) {
               return EncuentroEditor(
-                key: ValueKey('encuentro_$i'),
+                key: _clavesEncuentro[i],
                 encuentro: _encuentros[i],
                 monstruos: monstruos,
                 indice: i + 1,
                 onChange: (nuevo) => setState(() => _encuentros[i] = nuevo),
-                onRemove: () => setState(() => _encuentros.removeAt(i)),
+                onRemove: () => setState(() {
+                  _encuentros.removeAt(i);
+                  _clavesEncuentro.removeAt(i);
+                }),
               );
             }),
             const SizedBox(height: 8),

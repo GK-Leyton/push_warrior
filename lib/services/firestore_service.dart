@@ -216,6 +216,27 @@ class FirestoreService {
         .set(intento.toMap());
   }
 
+  /// Guarda el intento y la progresión JUNTOS (o ninguno). Sin conexión,
+  /// Firestore deja la escritura en cola y su Future no termina hasta volver la
+  /// red: pasado el límite se da por encolada en vez de bloquear la pantalla.
+  Future<void> guardarResultado(
+    String uid,
+    IntentoNivel intento,
+    Map<String, dynamic> camposUsuario,
+  ) async {
+    final usuario = _db.collection(FirestoreCollections.usuarios).doc(uid);
+    final lote = _db.batch()
+      ..set(
+          usuario
+              .collection(FirestoreCollections.intentosNivel)
+              .doc(intento.id),
+          intento.toMap())
+      ..update(usuario, camposUsuario);
+    await lote
+        .commit()
+        .timeout(const Duration(seconds: 8), onTimeout: () {});
+  }
+
   Future<List<IntentoNivel>> obtenerIntentosNivel(String uid, {String? nivelId}) async {
     Query<Map<String, dynamic>> query = _db
         .collection(FirestoreCollections.usuarios)

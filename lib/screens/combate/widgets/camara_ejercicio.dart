@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../game/ejercicios/ejercicio.dart';
 import '../../../game/ejercicios/pose_utils.dart';
+import '../../../services/pantalla_service.dart';
 import '../../../theme/app_theme.dart';
 
 /// Cámara + ML Kit encapsulados: detecta poses, se las pasa al [ejercicio]
@@ -36,6 +37,9 @@ class CamaraEjercicio extends StatefulWidget {
   /// detección real es intacta (usa la profundidad cruda); solo miente el HUD.
   final bool mentir;
 
+  /// Recibe cada pose analizada con el instante de captura (para grabar muestras).
+  final void Function(Pose pose, DateTime instante)? onPose;
+
   const CamaraEjercicio({
     super.key,
     required this.ejercicio,
@@ -43,13 +47,15 @@ class CamaraEjercicio extends StatefulWidget {
     this.activo = true,
     this.espejado = false,
     this.mentir = false,
+    this.onPose,
   });
 
   @override
   State<CamaraEjercicio> createState() => _CamaraEjercicioState();
 }
 
-class _CamaraEjercicioState extends State<CamaraEjercicio> {
+class _CamaraEjercicioState extends State<CamaraEjercicio>
+    with WidgetsBindingObserver {
   static const _prefLente = 'camara_lente';
 
   // Rotación del dispositivo → grados, para compensar la orientación
@@ -72,6 +78,9 @@ class _CamaraEjercicioState extends State<CamaraEjercicio> {
   bool _cambiandoCamara = false;
   double _progresoMostrado = 0;
   String? _cameraError;
+  String? _aviso;
+  DateTime? _ultimoFrameConCuerpo;
+  int _arranque = 0; // invalida arranques de cámara que quedaron viejos
 
   // Esqueleto detectado por ML Kit (lo que la app "ve" para contar la rep).
   bool _mostrarEsqueleto = true;
@@ -82,7 +91,26 @@ class _CamaraEjercicioState extends State<CamaraEjercicio> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    PantallaService.mantenerEncendida(true);
     _initCamera();
+  }
+
+  /// En segundo plano el sistema quita la cámara: se libera y se vuelve a abrir
+  /// al regresar (antes quedaba congelada y dejaba de contar).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _arranque++;
+      final controller = _cameraController;
+      _cameraController = null;
+      controller?.dispose();
+      if (mounted) setState(() {});
+    } else if (state == AppLifecycleState.resumed &&
+        _cameraController == null &&
+        _cameraError == null) {
+      _initCamera();
+    }
   }
 
   @override
@@ -91,6 +119,9 @@ class _CamaraEjercicioState extends State<CamaraEjercicio> {
     if (oldWidget.ejercicio.id != widget.ejercicio.id) {
       widget.ejercicio.reset();
       setState(() => _progresoMostrado = 0);
+    } else if (!oldWidget.activo && widget.activo) {
+      // Tras una pausa no se puede dar por hecho dónde quedó el cuerpo.
+      widget.ejercicio.reset();
     }
   }
 
@@ -124,6 +155,7 @@ class _CamaraEjercicioState extends State<CamaraEjercicio> {
   }
 
   Future<void> _arrancarControlador(CameraDescription camara) async {
+    final arranque = ++_arranque;
     final anterior = _cameraController;
     _cameraController = null;
     if (anterior != null) {
@@ -142,7 +174,7 @@ class _CamaraEjercicioState extends State<CamaraEjercicio> {
           : ImageFormatGroup.bgra8888,
     );
     await controller.initialize();
-    if (!mounted) {
+    if (!mounted || arranque != _arranque) {
       await controller.dispose();
       return;
     }
@@ -229,15 +261,31 @@ class _CamaraEjercicioState extends State<CamaraEjercicio> {
     // sin esto se acumulan llamadas concurrentes y el dispositivo se ahoga.
     if (_procesando || !widget.activo || !mounted) return;
     _procesando = true;
+    final instante = DateTime.now();
 
     try {
       final inputImage = _inputImageDesdeFrame(image);
       if (inputImage == null) return;
 
       final poses = await _poseDetector.processImage(inputImage);
-      if (poses.isEmpty || !mounted || !widget.activo) return;
+      if (!mounted || !widget.activo) return;
+      if (poses.isEmpty) {
+        final visto = _ultimoFrameConCuerpo ??= instante;
+        if (_aviso == null &&
+            instante.difference(visto) > const Duration(seconds: 1)) {
+          setState(() {
+            _ultimaPose = null; // no dejar un esqueleto congelado
+            _aviso = 'No te veo: ponte frente a la cámara';
+          });
+        }
+        return;
+      }
+      _ultimoFrameConCuerpo = instante;
 
-      final resultado = widget.ejercicio.procesarPose(poses.first);
+      widget.onPose?.call(poses.first, instante);
+      final resultado =
+          widget.ejercicio.procesarPose(poses.first, ahora: instante);
+      final aviso = widget.ejercicio.avisoEncuadre;
 
       // Guardar la pose y sus metadatos para dibujar el esqueleto.
       _ultimaPose = poses.first;
@@ -249,8 +297,14 @@ class _CamaraEjercicioState extends State<CamaraEjercicio> {
       final progreso = widget.ejercicio.progreso;
       final refrescar = _mostrarEsqueleto ||
           (progreso - _progresoMostrado).abs() > 0.05 ||
+          aviso != _aviso ||
           resultado != ResultadoRep.ninguno;
-      if (mounted && refrescar) setState(() => _progresoMostrado = progreso);
+      if (mounted && refrescar) {
+        setState(() {
+          _progresoMostrado = progreso;
+          _aviso = aviso;
+        });
+      }
 
       if (resultado != ResultadoRep.ninguno) {
         // Vibración más fuerte en perfecta, normal media; el fallo no vibra.
@@ -375,6 +429,27 @@ class _CamaraEjercicioState extends State<CamaraEjercicio> {
           ),
         ),
 
+        // Lo que la cámara no ve no se puede contar: avisar en vez de callar.
+        if (widget.activo && _aviso != null)
+          Positioned(
+            top: 60,
+            left: 32,
+            right: 32,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.black87,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                _aviso!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: Colors.orangeAccent, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+
         // Barra vertical de progreso del movimiento: el jugador ve en vivo
         // qué tan profunda va su repetición según la detección.
         Positioned(
@@ -410,6 +485,9 @@ class _CamaraEjercicioState extends State<CamaraEjercicio> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    PantallaService.mantenerEncendida(false);
+    _arranque++;
     _cameraController?.dispose();
     _poseDetector.close();
     super.dispose();

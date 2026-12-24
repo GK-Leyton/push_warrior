@@ -13,11 +13,10 @@ import 'ejercicio.dart';
 ///    si la confianza de un lado es claramente mayor, se usa ese; si son
 ///    parecidas, se promedian ponderando por confianza. Así un lado ocluido
 ///    (típico en vista de perfil) no corrompe el ángulo.
-/// 3. Suavizado exponencial para que un frame ruidoso no cambie de estado.
-/// 4. Cierre de repetición por INVERSIÓN del movimiento (no por volver a la
-///    extensión total): cuenta en cuanto el usuario revierte claramente desde
-///    el fondo, sirviendo tanto a quien bloquea arriba como a quien entrena en
-///    tensión continua o muy rápido.
+/// 3. Filtro de mediana: un frame aislado con una lectura absurda se descarta
+///    por completo, sin retrasar el movimiento real.
+/// 4. Una rep es un recorrido COMPLETO: arriba → fondo → arriba. Ver
+///    [MaquinaRepeticion].
 class PoseUtils {
   PoseUtils._();
 
@@ -201,157 +200,185 @@ class PoseUtils {
       );
 }
 
-/// Suavizado exponencial simple: amortigua el ruido de ML Kit frame a frame
-/// sin introducir tanto retraso como una media móvil larga.
-class SuavizadorExponencial {
-  final double alpha; // 0-1: más alto = más reactivo, menos suave
-  double? _valor;
-
-  SuavizadorExponencial({this.alpha = 0.5});
+/// Mediana de las últimas 3 muestras: elimina picos de un solo frame (los
+/// errores típicos de ML Kit) con solo un frame de retraso.
+class FiltroMediana {
+  final List<double> _ventana = [];
 
   double agregar(double muestra) {
-    final actual = _valor;
-    _valor = actual == null ? muestra : alpha * muestra + (1 - alpha) * actual;
-    return _valor!;
+    _ventana.add(muestra);
+    if (_ventana.length > 3) _ventana.removeAt(0);
+    if (_ventana.length < 3) return _ventana.reduce(min);
+    final orden = [..._ventana]..sort();
+    return orden[1];
   }
 
-  double? get valor => _valor;
+  void reset() => _ventana.clear();
+}
 
-  void reset() => _valor = null;
+/// Comprueba que se mueve el CUERPO y no los puntos de apoyo.
+///
+/// En una flexión las manos están plantadas y bajan los hombros; en una
+/// sentadilla los pies están plantados y baja la cadera. Mover solo los brazos
+/// frente a la cámara, o levantar una pierna, hace lo contrario: por eso es la
+/// señal que distingue el ejercicio de un gesto que dobla la misma articulación.
+class VerificadorApoyo {
+  double? _cuerpoMin, _cuerpoMax, _apoyoMin, _apoyoMax, _escala;
+
+  void agregar({double? cuerpoY, double? apoyoY, double? escala}) {
+    if (cuerpoY != null) {
+      _cuerpoMin = min(_cuerpoMin ?? cuerpoY, cuerpoY);
+      _cuerpoMax = max(_cuerpoMax ?? cuerpoY, cuerpoY);
+    }
+    if (apoyoY != null) {
+      _apoyoMin = min(_apoyoMin ?? apoyoY, apoyoY);
+      _apoyoMax = max(_apoyoMax ?? apoyoY, apoyoY);
+    }
+    if (escala != null) _escala = max(_escala ?? escala, escala);
+  }
+
+  /// false solo si hay evidencia CLARA de que se movió el apoyo y no el cuerpo.
+  /// Sin datos suficientes devuelve true, para no robar repeticiones.
+  bool get apoyoFijo {
+    final e = _escala;
+    if (e == null || e <= 0 || _apoyoMin == null || _cuerpoMin == null) {
+      return true;
+    }
+    final apoyo = (_apoyoMax! - _apoyoMin!) / e;
+    final cuerpo = (_cuerpoMax! - _cuerpoMin!) / e;
+    return apoyo < 0.5 || apoyo <= cuerpo * 1.2;
+  }
+
+  void reset() =>
+      _cuerpoMin = _cuerpoMax = _apoyoMin = _apoyoMax = _escala = null;
 }
 
 /// Máquina de estados de una repetición sobre una "profundidad" normalizada
-/// (0 = arriba, 1 = fondo mínimo válido, >1 = más profundo). Detecta la CALIDAD
-/// de cada rep y aplica anti-rebote. La comparten todos los ejercicios: cada uno
-/// solo traduce sus landmarks a una profundidad y a un gate de postura.
+/// (0 = arriba, 1 = fondo mínimo válido, >1 = más profundo).
 ///
-/// El ciclo se cierra por INVERSIÓN del movimiento, con histéresis [reversa]:
-/// mientras baja, sigue el pico; cuando la profundidad suavizada retrocede
-/// [reversa] desde ese pico (o vuelve del todo a la extensión), la rep termina.
-/// Esto NO exige re-extender por completo entre reps, así no roba a quien
-/// entrena en tensión continua, ni pierde reps rápidas (basta haber cruzado el
-/// fondo, medido con la profundidad CRUDA sin el lag del suavizado).
+/// Una rep es un viaje completo ARRIBA → FONDO → ARRIBA, con dos umbrales
+/// separados ([umbralArriba] y 1.0). De ahí salen las garantías:
+/// - Rebotar en el fondo no suma: hay que volver arriba para poder contar otra.
+/// - Empezar abajo no suma: primero hay que haber estado arriba.
+/// - Un frame ruidoso no suma ni resta: la profundidad pasa por una mediana.
+/// - No hace falta bloquear los codos: basta con subir hasta [umbralArriba].
 ///
-/// - Cuenta una rep si cruzó el fondo (crudo ≥ 1) antes de invertir.
-///   [ResultadoRep.perfecta] si el pico crudo alcanzó [umbralPerfecta], si no
-///   [ResultadoRep.normal].
-/// - Si bajó más de [umbralFallo] pero NUNCA llegó al fondo, [ResultadoRep.fallida]
-///   (intento incompleto) — salvo que la postura del pico fuese inválida, en cuyo
-///   caso es [ResultadoRep.ninguno] (no era el ejercicio, no se penaliza).
-/// - El gate de postura ([posturaValida]) se evalúa en el PICO del movimiento:
-///   un glitch puntual no roba la rep y una postura equivocada no la regala.
+/// La postura se decide por MAYORÍA de frames durante la parte baja del
+/// movimiento, no por el único frame del pico.
 class MaquinaRepeticion {
-  /// Profundidad cruda ≤ este valor = volvió arriba (extensión casi total).
-  static const double _umbralExtendido = 0.15;
+  /// Profundidad ≤ este valor = volvió arriba (cierra la rep).
+  final double umbralArriba;
 
-  /// Profundidad ≥ este valor para que un movimiento incompleto cuente como fallo
-  /// y para considerar "comprometido" el descenso.
+  /// Un intento que superó esto sin llegar al fondo es una rep fallida.
   final double umbralFallo;
 
-  /// Pico de profundidad cruda ≥ este valor (>1) marca la rep como perfecta.
+  /// Para dar por fallido un intento hay que haber vuelto claramente arriba.
+  final double umbralFalloCierre;
+
+  /// Pico de profundidad ≥ este valor (>1) marca la rep como perfecta.
   final double umbralPerfecta;
 
-  /// Histéresis de inversión (sobre la profundidad suavizada): cuánto debe
-  /// retroceder desde el pico para dar el movimiento por revertido.
-  final double reversa;
+  /// Ciclo más corto físicamente creíble (de dejar arriba a volver arriba).
+  final Duration cicloMinimo;
 
-  /// Dos reps válidas no pueden contar con menos de este intervalo (anti-rebote).
-  final Duration antiRebote;
+  /// Si la cámara pierde al jugador más de esto, el ciclo en curso se anula y
+  /// hay que volver a verlo arriba: no se cuenta lo que no se vio.
+  final Duration perdidaMaxima;
 
-  bool _bajando = false;       // ¿en fase de descenso?
-  double _picoSuav = 0;        // máximo de profSuav en el descenso actual
-  double _valleSuav = 0;       // mínimo de profSuav desde el último giro arriba
-  double _picoCrudo = 0;       // máximo crudo del descenso (calidad/perfecta)
-  bool _abajo = false;         // cruzó el fondo (crudo ≥ 1)
-  bool _comprometido = false;  // cruzó umbralFallo (para distinguir fallida)
-  bool _posturaEnPico = true;  // ¿postura válida al alcanzar el pico crudo?
-  DateTime? _ultimaRep;
+  final _filtro = FiltroMediana();
+  bool _armada = false; // ya se le vio arriba
+  bool _enFondo = false; // tocó el fondo en este ciclo
+  double _pico = 0;
+  int _posturaOk = 0;
+  int _posturaMal = 0;
+  DateTime? _inicioCiclo;
+  DateTime? _ultimaMuestra;
 
   MaquinaRepeticion({
-    this.umbralFallo = 0.5,
+    this.umbralArriba = 0.5,
+    this.umbralFallo = 0.65,
+    this.umbralFalloCierre = 0.35,
     this.umbralPerfecta = 1.3,
-    this.reversa = 0.4,
-    this.antiRebote = const Duration(milliseconds: 400),
+    this.cicloMinimo = const Duration(milliseconds: 350),
+    this.perdidaMaxima = const Duration(milliseconds: 1500),
   });
 
-  /// Progreso 0–1 para el HUD (profundidad recortada).
   double progresoDe(double profundidad) => profundidad.clamp(0.0, 1.0);
 
-  /// Procesa una pose. El fondo y la calidad se miden con la profundidad CRUDA
-  /// (sin el lag del suavizado); la suavizada gobierna la detección de inversión,
-  /// resistente al ruido de ML Kit.
-  ///
-  /// [posturaValida] es el gate de cuerpo completo del ejercicio (plancha para
-  /// flexión, cuerpo erguido para sentadilla). Solo cuenta (o falla) si la
-  /// postura era válida en el pico del movimiento.
-  ResultadoRep procesar(double profSuavizada, double profCruda,
+  /// true mientras el jugador está arriba, sin un ciclo en curso.
+  bool get enReposo => _armada && _pico <= umbralArriba;
+
+  ResultadoRep procesar(double profundidad, DateTime ahora,
       {bool posturaValida = true}) {
-    if (!_bajando) {
-      // Fase de subida / reposo: esperar el giro hacia un nuevo descenso.
-      if (profSuavizada < _valleSuav) _valleSuav = profSuavizada;
-      if (profSuavizada >= _valleSuav + reversa) {
-        _bajando = true;
-        _picoSuav = profSuavizada;
-        _picoCrudo = profCruda;
-        _abajo = profCruda >= 1.0;
-        _comprometido = profSuavizada >= umbralFallo;
-        _posturaEnPico = posturaValida;
-      }
+    final previa = _ultimaMuestra;
+    if (previa != null && ahora.difference(previa) > perdidaMaxima) {
+      anularCiclo();
+      _filtro.reset();
+    }
+    _ultimaMuestra = ahora;
+
+    final p = _filtro.agregar(profundidad);
+
+    if (!_armada) {
+      if (p <= umbralArriba) _abrirCiclo(ahora);
       return ResultadoRep.ninguno;
     }
 
-    // Fase de bajada.
-    if (profCruda > _picoCrudo) {
-      _picoCrudo = profCruda;
-      _posturaEnPico = posturaValida; // postura en el punto más profundo
-    }
-    if (profSuavizada > _picoSuav) _picoSuav = profSuavizada;
-    if (profCruda >= 1.0) _abajo = true;
-    if (profSuavizada >= umbralFallo) _comprometido = true;
-
-    final giro = profSuavizada <= _picoSuav - reversa; // revirtió desde el pico
-    final extendido = profCruda <= _umbralExtendido;   // volvió arriba del todo
-    if (giro || extendido) {
-      final fueAbajo = _abajo;
-      final comprometido = _comprometido;
-      final posturaOk = _posturaEnPico;
-      final picoCrudo = _picoCrudo;
-      _bajando = false;
-      _valleSuav = profSuavizada;
-      _picoSuav = 0;
-      _picoCrudo = 0;
-      _abajo = false;
-      _comprometido = false;
-      _posturaEnPico = true;
-
-      if (fueAbajo) {
-        // Llegó al fondo pero con mala postura (no era el ejercicio): no cuenta.
-        if (!posturaOk) return ResultadoRep.ninguno;
-        final ahora = DateTime.now();
-        if (_ultimaRep != null && ahora.difference(_ultimaRep!) < antiRebote) {
-          return ResultadoRep.ninguno; // demasiado rápido para ser real
-        }
-        _ultimaRep = ahora;
-        return picoCrudo >= umbralPerfecta
-            ? ResultadoRep.perfecta
-            : ResultadoRep.normal;
-      }
-      // No llegó al fondo: fallida solo si fue un intento comprometido y con
-      // postura válida; con postura inválida no era el ejercicio → ninguno.
-      if (comprometido && posturaOk) return ResultadoRep.fallida;
+    if (p > umbralArriba) {
+      posturaValida ? _posturaOk++ : _posturaMal++;
+      if (p > _pico) _pico = p;
+      if (p >= 1.0) _enFondo = true;
       return ResultadoRep.ninguno;
     }
-    return ResultadoRep.ninguno;
+
+    // Está arriba (p ≤ umbralArriba).
+    if (_pico <= umbralArriba) {
+      _inicioCiclo = ahora; // sigue en reposo: el ciclo aún no empieza
+      return ResultadoRep.ninguno;
+    }
+    final fallo = !_enFondo && _pico >= umbralFallo;
+    // Un fallo se confirma solo al subir del todo; si vuelve a bajar antes, es
+    // el mismo intento.
+    if (fallo && p > umbralFalloCierre) return ResultadoRep.ninguno;
+
+    final pico = _pico;
+    final fondo = _enFondo;
+    final posturaOk = _posturaOk >= _posturaMal;
+    final duracion = ahora.difference(_inicioCiclo ?? ahora);
+    _abrirCiclo(ahora);
+
+    if (!posturaOk) return ResultadoRep.ninguno; // no era el ejercicio
+    if (fondo) {
+      if (duracion < cicloMinimo) return ResultadoRep.ninguno;
+      return pico >= umbralPerfecta
+          ? ResultadoRep.perfecta
+          : ResultadoRep.normal;
+    }
+    return fallo ? ResultadoRep.fallida : ResultadoRep.ninguno;
+  }
+
+  void _abrirCiclo(DateTime ahora) {
+    _armada = true;
+    _enFondo = false;
+    _pico = 0;
+    _posturaOk = 0;
+    _posturaMal = 0;
+    _inicioCiclo = ahora;
+  }
+
+  /// Descarta el ciclo en curso; hay que volver a pasar por arriba.
+  void anularCiclo() {
+    _armada = false;
+    _enFondo = false;
+    _pico = 0;
+    _posturaOk = 0;
+    _posturaMal = 0;
+    _inicioCiclo = null;
   }
 
   void reset() {
-    _bajando = false;
-    _picoSuav = 0;
-    _valleSuav = 0;
-    _picoCrudo = 0;
-    _abajo = false;
-    _comprometido = false;
-    _posturaEnPico = true;
-    _ultimaRep = null;
+    anularCiclo();
+    _filtro.reset();
+    _ultimaMuestra = null;
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../game/ejercicios/catalogo_ejercicios.dart';
 import '../../game/ejercicios/ejercicio.dart';
+import '../../services/grabador_poses.dart';
 import '../../theme/app_theme.dart';
 import '../combate/widgets/camara_ejercicio.dart';
 
@@ -18,6 +19,69 @@ class PushUpCounterPage extends StatefulWidget {
 class _PushUpCounterPageState extends State<PushUpCounterPage> {
   late Ejercicio _ejercicio = CatalogoEjercicios.crearPorId('push_up')!;
   int _contador = 0;
+  final _grabador = GrabadorPoses();
+
+  Future<void> _alternarGrabacion() async {
+    if (!_grabador.grabando) {
+      setState(() {
+        _contador = 0;
+        _ejercicio.reset();
+        _grabador.iniciar();
+      });
+      return;
+    }
+    setState(_grabador.detener);
+    final contadas = _contador;
+    final campo = TextEditingController();
+    final reales = await showDialog<int>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogo) => AlertDialog(
+        title: const Text('¿Cuántas hiciste de verdad?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('La app contó $contadas. Se guardan los puntos del cuerpo, '
+                'no el vídeo.'),
+            TextField(
+              controller: campo,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration:
+                  const InputDecoration(labelText: 'Repeticiones completas'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogo).pop(),
+            child: const Text('Descartar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final n = int.tryParse(campo.text.trim());
+              if (n != null) Navigator.of(dialogo).pop(n);
+            },
+            child: const Text('Guardar'),
+          ),
+        ],
+      ),
+    );
+    if (reales == null) return;
+    var mensaje = 'Muestra guardada';
+    try {
+      await _grabador.guardar(
+        ejercicio: _ejercicio.id,
+        repsReales: reales,
+        repsContadas: contadas,
+      );
+    } catch (e) {
+      mensaje = 'No se pudo guardar: $e';
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(mensaje)));
+  }
 
   void _cambiarEjercicio(String id) {
     final nuevo = CatalogoEjercicios.crearPorId(id);
@@ -37,6 +101,16 @@ class _PushUpCounterPageState extends State<PushUpCounterPage> {
       appBar: AppBar(
         title: const Text("Entrenamiento libre"),
         actions: [
+          IconButton(
+            tooltip: _grabador.grabando
+                ? 'Terminar muestra'
+                : 'Grabar muestra para mejorar el conteo',
+            icon: Icon(_grabador.grabando
+                ? Icons.stop_circle
+                : Icons.fiber_manual_record),
+            color: AppTheme.peligro,
+            onPressed: _alternarGrabacion,
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: IconButton(
@@ -61,6 +135,7 @@ class _PushUpCounterPageState extends State<PushUpCounterPage> {
         children: [
           CamaraEjercicio(
             ejercicio: _ejercicio,
+            onPose: _grabador.agregar,
             onResultado: (r) {
               // En entrenamiento libre solo se cuentan las reps completas.
               if (r != ResultadoRep.fallida) setState(() => _contador++);
@@ -113,8 +188,9 @@ class _PushUpCounterPageState extends State<PushUpCounterPage> {
                         ButtonSegment(value: info.id, label: Text(info.nombre)),
                     ],
                     selected: {_ejercicio.id},
-                    onSelectionChanged: (seleccion) =>
-                        _cambiarEjercicio(seleccion.first),
+                    onSelectionChanged: _grabador.grabando
+                        ? null
+                        : (seleccion) => _cambiarEjercicio(seleccion.first),
                   ),
                 ],
               ),

@@ -44,6 +44,7 @@ class _CrearNivelViewState extends State<CrearNivelView> {
   final Set<String> _ejerciciosSeleccionados = {};
   final Set<EventoNivel> _eventosSeleccionados = {};
   final List<EncuentroMonstruo> _encuentros = [];
+  final List<Key> _clavesEncuentro = []; // identidad estable al borrar del medio
 
   @override
   void initState() {
@@ -71,6 +72,7 @@ class _CrearNivelViewState extends State<CrearNivelView> {
     }
     setState(() {
       _encuentros.add(EncuentroMonstruo(monstruoId: monstruos.first.id));
+      _clavesEncuentro.add(UniqueKey());
     });
   }
 
@@ -207,7 +209,7 @@ class _CrearNivelViewState extends State<CrearNivelView> {
             const _Titulo("Monstruos del nivel"),
             ...List.generate(_encuentros.length, (i) {
               return EncuentroEditor(
-                key: ValueKey('encuentro_$i'),
+                key: _clavesEncuentro[i],
                 encuentro: _encuentros[i],
                 monstruos: monstruos,
                 indice: i + 1,
@@ -215,7 +217,10 @@ class _CrearNivelViewState extends State<CrearNivelView> {
                   setState(() => _encuentros[i] = nuevo);
                 },
                 onRemove: () {
-                  setState(() => _encuentros.removeAt(i));
+                  setState(() {
+                    _encuentros.removeAt(i);
+                    _clavesEncuentro.removeAt(i);
+                  });
                 },
               );
             }),

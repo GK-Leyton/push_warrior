@@ -11,19 +11,49 @@ import 'login_page.dart';
 /// Puerta de entrada de la app: si hay sesión de Firebase activa carga el
 /// perfil y enruta por rol; si no, muestra el login. Evita pedir login
 /// en cada arranque.
-class AuthGate extends StatelessWidget {
+class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
 
   @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  final _user = FirebaseAuth.instance.currentUser;
+  late Future<Usuario?> _perfil = _cargar();
+
+  Future<Usuario?> _cargar() async {
+    final user = _user;
+    return user == null ? null : FirestoreService().obtenerUsuario(user.uid);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return const LoginPage();
+    if (_user == null) return const LoginPage();
 
     return FutureBuilder<Usuario?>(
-      future: FirestoreService().obtenerUsuario(user.uid),
+      future: _perfil,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const _Splash();
+        }
+        if (snapshot.hasError) {
+          // Fallo de red: la sesión sigue siendo válida, no mandar al login.
+          return Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('No se pudo cargar tu perfil. Revisa tu conexión.'),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () => setState(() => _perfil = _cargar()),
+                    child: const Text('Reintentar'),
+                  ),
+                ],
+              ),
+            ),
+          );
         }
         final usuario = snapshot.data;
         if (usuario == null) {

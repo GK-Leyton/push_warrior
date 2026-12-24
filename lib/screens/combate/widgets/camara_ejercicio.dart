@@ -398,7 +398,17 @@ class _CamaraEjercicioState extends State<CamaraEjercicio>
     return Stack(
       fit: StackFit.expand,
       children: [
-        preview,
+        // Con su proporción real: si llenara el hueco, el cuerpo saldría
+        // deformado. La cámara informa la proporción con el teléfono acostado.
+        ColoredBox(
+          color: Colors.black,
+          child: Center(
+            child: AspectRatio(
+              aspectRatio: 1 / controller.value.aspectRatio,
+              child: preview,
+            ),
+          ),
+        ),
 
         // Botones superiores: voltear cámara y mostrar/ocultar el esqueleto.
         Positioned(

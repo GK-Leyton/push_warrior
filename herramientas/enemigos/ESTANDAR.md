@@ -54,3 +54,13 @@ Los GIF viejos se dejan: los usan las versiones anteriores de la app. La app nue
 `ficha.json` junto al GIF de espera; si no existe, sigue con los GIF. No hay que tocar Firestore.
 
 `sombra` trae por cuadro `[centro x, radio x, radio y, opacidad]`, en fracciones del lienzo.
+
+## Versiones, catálogos y tandas
+
+- **Tres versiones de un solo dibujo.** `crear.py` genera la normal, `<id>_angel` y `<id>_evil`, que son las carpetas que usan los niveles. Las variantes recolorean el dibujo (`tinte` en `motor.py`) y añaden alas y aureola, o cuernos y brasas (`partes.py`). `L.ancla(cabeza, espalda, radio, ala)` dice dónde van.
+- **Catálogos.** Los enemigos nuevos se describen en `enemigos/cat_*.py` con `alta('id', 'Nombre', ...)`. `cuerpos.py` trae `persona` (gente, espíritus, brutos) y `cosa` (objetos con cara). Un enemigo especial pasa su propia función `dibuja`.
+- **Diseño propio siempre.** Ningún enemigo copia un personaje de otro juego, película o marca: nombre, forma y colores de la casa.
+- **Encaje automático.** `ajuste` calcula el zoom para que nada se corte y cuánto levantar al enemigo caído para que no se hunda.
+- **Peso.** Si una versión pasa de 1200 KB, baja la calidad por pasos hasta caber.
+- `python ver.py hoja.png id1 id2 ...`: vista rápida de varios enemigos.
+- `bash tandas.sh 1 2 ...`: genera capítulos completos y una página de aprobación por capítulo en `salida/`.

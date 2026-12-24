@@ -6,11 +6,11 @@ import '../../services/auth_service.dart';
 import '../../services/firestore_service.dart';
 import '../../services/progresion_service.dart';
 import '../../theme/app_theme.dart';
-import '../../utils/avatar_partes.dart';
-import '../../widgets/avatar_jugador.dart';
+import '../../utils/crecimiento.dart';
 import '../../widgets/avatar_modular.dart';
 import '../login/login_page.dart';
 import '../push_in_game/pushCounterPage.dart';
+import 'editor_guerrero_page.dart';
 
 /// Pestaña de perfil: avatar personalizable, progresión, stats, historial
 /// de entrenamientos (intentos de nivel), entrenamiento libre y logout.
@@ -50,146 +50,15 @@ class _PerfilTabState extends State<PerfilTab> {
     );
   }
 
-  String _cap(String s) => s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
-
   Future<void> _editarAvatar() async {
-    // Estado local del editor: parte por slot + tintes (con defaults si faltan).
-    final partes = {
-      ...AvatarPartes.partesDefault(),
-      ...widget.usuario.avatarPartes,
-    };
-    final tintes = {
-      ...AvatarPartes.tintesDefault,
-      ...widget.usuario.avatarTintes,
-    };
-    var slotSel = AvatarPartes.ordenZ.first;
-
-    final guardado = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.fondo,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) => DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: 0.85,
-          maxChildSize: 0.95,
-          builder: (context, scroll) => SingleChildScrollView(
-            controller: scroll,
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('Crea tu guerrero',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.texto)),
-                const SizedBox(height: 12),
-                // Preview en vivo.
-                Center(
-                  child: Container(
-                    width: 170,
-                    height: 170,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.25),
-                      borderRadius: BorderRadius.circular(AppTheme.radio),
-                      border: Border.all(
-                          color: AppTheme.celadon.withValues(alpha: 0.4)),
-                    ),
-                    child: AvatarModular(partes: partes, tintes: tintes, tamano: 170),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                // Selector de slot.
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final slot in AvatarPartes.ordenZ)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(AvatarPartes.etiquetaSlot[slot] ?? slot),
-                            selected: slotSel == slot,
-                            onSelected: (_) => setSheetState(() => slotSel = slot),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                // Opciones de la parte del slot seleccionado.
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final id in AvatarPartes.partes[slotSel]!)
-                      ChoiceChip(
-                        label: Text(_cap(id)),
-                        selected: partes[slotSel] == id,
-                        onSelected: (_) => setSheetState(() => partes[slotSel] = id),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                const Text('Colores',
-                    style: TextStyle(
-                        fontWeight: FontWeight.bold, color: AppTheme.texto)),
-                const SizedBox(height: 8),
-                for (final tinteKey in AvatarPartes.tintesDefault.keys) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8, bottom: 4),
-                    child: Text(AvatarPartes.etiquetaTinte[tinteKey] ?? tinteKey,
-                        style: const TextStyle(color: AppTheme.jade, fontSize: 13)),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final hex in AvatarPartes.paleta)
-                        GestureDetector(
-                          onTap: () => setSheetState(() => tintes[tinteKey] = hex),
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: AvatarPartes.color(hex),
-                              shape: BoxShape.circle,
-                              border: tintes[tinteKey] == hex
-                                  ? Border.all(color: AppTheme.celadon, width: 3)
-                                  : Border.all(
-                                      color: AppTheme.jade.withValues(alpha: 0.4)),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: () => Navigator.of(sheetContext).pop(true),
-                  child: const Text('Guardar guerrero'),
-                ),
-              ],
-            ),
-          ),
-        ),
+    final guardado = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => EditorGuerreroPage(usuario: widget.usuario),
       ),
     );
-
     if (guardado != true || !mounted) return;
-
-    widget.usuario.avatarPartes = partes;
-    widget.usuario.avatarTintes = tintes;
-    // Máscara: solo campos de avatar (los económicos los controla el servidor).
-    await _firestore.actualizarCamposUsuario(widget.usuario.uid, {
-      'avatar_partes': partes,
-      'avatar_tintes': tintes,
-    });
+    setState(() {});
     await widget.onActualizado?.call();
-    if (mounted) setState(() {});
   }
 
   Future<void> _logout() async {
@@ -274,24 +143,32 @@ class _PerfilTabState extends State<PerfilTab> {
           GestureDetector(
             onTap: _editarAvatar,
             child: Stack(
+              alignment: Alignment.center,
               children: [
-                AvatarJugador(usuario: usuario, radio: 36),
+                AvatarModular(
+                  partes: usuario.avatarPartes,
+                  tintes: usuario.avatarTintes,
+                  derrotados: usuario.enemigosDerrotados ?? 0,
+                  tamano: 230,
+                ),
                 Positioned(
                   right: 0,
-                  bottom: 0,
+                  bottom: 8,
                   child: Container(
-                    padding: const EdgeInsets.all(4),
+                    padding: const EdgeInsets.all(8),
                     decoration: const BoxDecoration(
                       color: Colors.black54,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.edit, size: 14, color: Colors.white),
+                    child: const Icon(Icons.edit, size: 18, color: Colors.white),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 4),
+          _buildMusculatura(usuario),
+          const SizedBox(height: 16),
           Text(
             usuario.nombre,
             style: const TextStyle(
@@ -334,6 +211,19 @@ class _PerfilTabState extends State<PerfilTab> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Cuánto ha crecido el personaje: cada enemigo derrotado suma.
+  Widget _buildMusculatura(Usuario usuario) {
+    final n = usuario.enemigosDerrotados ?? 0;
+    return Text(
+      n >= Crecimiento.tope
+          ? 'Musculatura al máximo · $n enemigos derrotados'
+          : '$n de ${Crecimiento.tope} enemigos derrotados',
+      textAlign: TextAlign.center,
+      style: const TextStyle(
+          color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
     );
   }
 

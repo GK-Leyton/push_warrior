@@ -14,7 +14,6 @@ import '../../models/nivel.dart';
 import '../../models/usuario.dart';
 import '../../services/enemigos_service.dart';
 import '../../services/firestore_service.dart';
-import '../../utils/avatares.dart';
 import '../../widgets/avatar_modular.dart';
 import '../../theme/app_theme.dart';
 import 'resultado_page.dart';
@@ -252,6 +251,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
               desaciertos: controller.repsFallidas,
               duracionSegundos: controller.segundosTranscurridos,
               bonusRecompensa: controller.flaquezaBonusFraccion,
+              enemigosDerrotados: controller.versionMuerte,
             ),
           ),
         );
@@ -260,6 +260,13 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
   }
 
   Duration _duracion(MonstruoEnCombate? m, String accion, int porDefecto) =>
+      (m != null && ReflejoJugador.esReflejo(m.base.id)
+          ? switch (accion) {
+              'attack' => AccionGuerrero.ataque.duracion,
+              'damage' => AccionGuerrero.danio.duracion,
+              _ => AccionGuerrero.muerte.duracion,
+            }
+          : null) ??
       _redisenados[m?.base.id]?.animaciones[accion]?.duracion ??
       Duration(milliseconds: porDefecto);
 
@@ -309,73 +316,23 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
     return _ejercicios[id] ?? _ejercicios.values.first;
   }
 
-  /// El Reflejo no tiene gifs: se dibuja con el avatar del propio jugador.
-  /// El borde comunica su estado (rojo = furia, cian = inmune) y al recibir
-  /// daño se encoge brevemente.
+  /// El Reflejo es el propio personaje del jugador, sombrío: con sus mismas
+  /// partes, sus colores, su arma y la musculatura que ha ganado.
   Widget _avatarReflejo(MonstruoEnCombate m) {
-    final usuario = widget.usuario;
-
-    Color borde = AppTheme.celadon.withValues(alpha: 0.45);
-    if (m.inmune) borde = AppTheme.teal;
-    if (m.furiaActiva) borde = AppTheme.peligro;
-
-    final lado = _mostrandoDanioMonstruo ? 110.0 : 140.0;
-
-    // El Reflejo es tu yo sombrío: el avatar modular con tinte corrupto. Si el
-    // jugador aún usa avatar legacy, se cae al ícono+color.
-    final Widget interior;
-    if (usuario.tieneAvatarModular) {
-      interior = Opacity(
-        opacity: m.muerto ? 0.3 : 1.0,
-        child: AvatarModular(
-          partes: usuario.avatarPartes,
-          tintes: usuario.avatarTintes,
-          tamano: lado,
-          corrupto: true,
-        ),
-      );
-    } else {
-      final tieneAvatar = usuario.avatarIcono.isNotEmpty;
-      final icono = tieneAvatar
-          ? Avatares.icono(usuario.avatarIcono)
-          : Icons.person;
-      interior = Icon(
-        icono,
-        size: lado * 0.5,
-        color: Colors.white.withValues(alpha: m.muerto ? 0.3 : 1.0),
-      );
-    }
-
-    final fondo = m.muerto
-        ? AppTheme.superficie
-        : (usuario.tieneAvatarModular
-              ? Colors.black.withValues(alpha: 0.35)
-              : Avatares.color(
-                  usuario.avatarColor,
-                  porDefecto: AppTheme.primario,
-                ));
-
-    return Center(
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        width: lado,
-        height: lado,
-        clipBehavior: Clip.antiAlias,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: fondo,
-          border: Border.all(color: borde, width: 4),
-          boxShadow: [
-            BoxShadow(
-              color: borde.withValues(alpha: 0.45),
-              blurRadius: 24,
-              spreadRadius: 4,
-            ),
-          ],
-        ),
-        child: interior,
-      ),
+    final (accion, version) = m.muerto
+        ? (AccionGuerrero.muerte, _ultimaVersionMuerte)
+        : _mostrandoDanioMonstruo
+        ? (AccionGuerrero.danio, _ultimaVersionGolpe)
+        : _mostrandoAtaque
+        ? (AccionGuerrero.ataque, _ultimaVersionAtaque)
+        : (AccionGuerrero.reposo, 0);
+    return AvatarModular(
+      partes: widget.usuario.avatarPartes,
+      tintes: widget.usuario.avatarTintes,
+      derrotados: widget.usuario.enemigosDerrotados ?? 0,
+      reflejo: true,
+      accion: accion,
+      version: version,
     );
   }
 

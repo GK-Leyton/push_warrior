@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../models/intento_nivel.dart';
 import '../models/nivel.dart';
 import '../models/usuario.dart';
+import 'crecimiento_service.dart';
 import 'firestore_service.dart';
 
 /// Resumen de lo que ganó (o no) el jugador tras un combate.
@@ -39,6 +40,8 @@ class ProgresionService {
 
   ProgresionService({FirestoreService? firestore})
       : _firestore = firestore ?? FirestoreService();
+
+  final _crecimiento = CrecimientoService();
 
   /// XP necesaria para pasar del nivel [nivel] al siguiente.
   /// Curva lineal simple: 100, 200, 300... (ajustar con playtesting).
@@ -77,6 +80,7 @@ class ProgresionService {
     int desaciertos = 0,
     required int duracionSegundos,
     double bonusRecompensa = 0, // ej. flaqueza: +0.2 por aguantar sin rendirse
+    int enemigosDerrotados = 0,
   }) async {
     final intento = IntentoNivel(
       id: const Uuid().v4(),
@@ -104,6 +108,9 @@ class ProgresionService {
     final racha = _calcularRacha(usuario);
     final ahora = Timestamp.now();
 
+    // Antes de guardar este combate, para no contarlo dos veces.
+    if (usuario.enemigosDerrotados == null) await _crecimiento.cargar(usuario);
+
     // Solo los campos de progresión: escribir el perfil entero pisaba cambios
     // hechos en otro lado (avatar, rol) con la copia vieja en memoria.
     await _firestore.guardarResultado(usuario.uid, intento, {
@@ -122,6 +129,7 @@ class ProgresionService {
     usuario.racha = racha;
     usuario.ultimoEntrenamiento = ahora;
     if (victoria) usuario.nivelActualId = nivel.id;
+    await _crecimiento.sumar(usuario, enemigosDerrotados);
 
     return ResultadoProgresion(
       xpGanada: xpGanada,

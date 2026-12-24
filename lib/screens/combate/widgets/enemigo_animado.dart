@@ -19,11 +19,15 @@ class EnemigoAnimado extends StatefulWidget {
   /// Cambia para repetir la misma acción desde el principio.
   final int version;
 
+  /// Repite también ataque, daño y muerte (vistas previas del panel).
+  final bool repetir;
+
   const EnemigoAnimado({
     super.key,
     required this.enemigo,
     required this.accion,
     this.version = 0,
+    this.repetir = false,
   });
 
   @override
@@ -98,7 +102,7 @@ class EnemigoAnimadoState extends State<EnemigoAnimado>
     final anim = _anim;
     if (anim == null || _ocupado) return;
     var meta = (ahora - _inicio).inMicroseconds * anim.fps ~/ 1000000;
-    if (!anim.bucle) meta = math.min(meta, anim.cuadros - 1);
+    if (!anim.bucle && !widget.repetir) meta = math.min(meta, anim.cuadros - 1);
     if (meta <= _cuadro) return;
     if (meta - _cuadro > anim.fps ~/ 2) {
       // Volvemos de una pausa larga: seguir desde aquí, sin correr a alcanzar.

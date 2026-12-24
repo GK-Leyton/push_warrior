@@ -1,118 +1,109 @@
 import 'package:flutter/material.dart';
 
-/// Catálogo del AVATAR MODULAR (paper-doll por capas), de CUERPO COMPLETO con
-/// rasgos granulares: el jugador elige cuerpo, piernas, torso, manos, cabello,
-/// ojos, cejas, boca, vello facial, tocado y arma, más sus colores.
+/// Catálogo del personaje del jugador: qué partes y colores puede elegir.
 ///
-/// Cada parte es un PNG en el CDN de GitHub, dibujado sobre un LIENZO FIJO
-/// cuadrado (512×512), personaje centrado y pies en una línea base común — así
-/// todas las capas calzan al apilarse, sin offsets. Las partes recolorables se
-/// entregan en BLANCO/escala de grises y se tiñen en runtime (ColorFilter).
-///
-/// Spec de assets para el artista:
-///   `avatares/<slot>/<id>.png`   (512×512, fondo transparente, parte en blanco)
-///   z-order = [ordenZ]; ids esperados por slot = [partes].
-///   Los rasgos de cara (ojos/cejas/boca) van dibujados sobre la cabeza del
-///   lienzo (cara mirando al frente, centrada arriba).
-///
-/// Mientras [assetsDisponibles] sea false, el avatar se dibuja con un placeholder
-/// PROCEDURAL (siluetas) que el mismo widget reemplaza por los PNG al subirlos.
+/// Los ids coinciden con las piezas de `assets/guerrero`, que se generan con
+/// `herramientas/enemigos/guerrero.py`. No cambiarlos: están guardados en el
+/// perfil de cada jugador.
 class AvatarPartes {
   AvatarPartes._();
 
-  static const String _base =
-      'https://raw.githubusercontent.com/GK-Leyton/push_warrior_assets/main/avatares';
-
-  /// Poner en true cuando los PNG de partes estén subidos al CDN.
-  static const bool assetsDisponibles = false;
-
-  /// Slots en orden de apilado (abajo → arriba).
-  static const List<String> ordenZ = [
-    'cuerpo', 'piernas', 'torso', 'manos',
-    'cabello', 'ojos', 'cejas', 'boca', 'vello', 'cabeza', 'arma',
-  ];
-
-  /// Opciones (ids) por slot. El primero de cada lista es el valor por defecto.
+  /// Opciones por parte, en el orden del editor. La primera es la inicial.
   static const Map<String, List<String>> partes = {
-    'cuerpo':  ['atletico', 'robusto', 'esbelto'],
+    'genero': ['guerrero', 'guerrera'],
+    'cuerpo': ['atletico', 'robusto', 'esbelto'],
+    'cabello': [
+      'corto', 'rizado', 'largo', 'cresta', 'recogido', 'rapado', 'trenza',
+      'coleta',
+    ],
+    'ojos': ['normales', 'rasgados', 'grandes', 'furiosos'],
+    'cejas': ['rectas', 'pobladas', 'finas'],
+    'boca': ['neutra', 'sonrisa', 'seria', 'grunido'],
+    'vello': ['ninguno', 'barba', 'candado', 'bigote'],
+    'cabeza': ['ninguno', 'casco', 'corona', 'bandana', 'capucha'],
+    'torso': ['armadura', 'chaleco', 'camiseta', 'tunica', 'descubierto'],
+    'manos': ['guantes', 'punos', 'garras', 'vendas'],
     'piernas': ['pantalon', 'botas', 'short', 'falda'],
-    'torso':   ['armadura', 'chaleco', 'camiseta', 'tunica', 'descubierto'],
-    'manos':   ['guantes', 'punos', 'garras', 'vendas'],
-    'cabello': ['corto', 'rizado', 'largo', 'cresta', 'recogido', 'rapado'],
-    'ojos':    ['normales', 'rasgados', 'grandes', 'furiosos'],
-    'cejas':   ['rectas', 'pobladas', 'finas'],
-    'boca':    ['neutra', 'sonrisa', 'seria', 'grunido'],
-    'vello':   ['ninguno', 'barba', 'candado', 'bigote'],
-    'cabeza':  ['ninguno', 'casco', 'corona', 'bandana', 'capucha'],
-    'arma':    ['espada', 'hacha', 'baculo', 'escudo', 'arco', 'punos'],
+    'arma': ['espada', 'hacha', 'baculo', 'escudo', 'arco', 'punos'],
   };
 
-  /// Qué color usa cada slot: una clave de tinte elegible, 'metal' (fijo) o un
-  /// hex literal '#RRGGBB' (color fijo, p. ej. la boca).
-  static const Map<String, String> tinteDeSlot = {
-    'cuerpo': 'piel',
-    'piernas': 'secundario',
-    'torso': 'principal',
-    'manos': 'secundario',
-    'cabello': 'cabello',
-    'ojos': 'ojos',
-    'cejas': 'cabello',
-    'boca': '#6B2B2B',
-    'vello': 'cabello',
-    'cabeza': 'principal',
-    'arma': 'metal',
+  static const Map<String, String> etiquetaSlot = {
+    'genero': 'Personaje', 'cuerpo': 'Cuerpo', 'piernas': 'Piernas',
+    'torso': 'Torso', 'manos': 'Manos', 'cabello': 'Cabello', 'ojos': 'Ojos',
+    'cejas': 'Cejas', 'boca': 'Boca', 'vello': 'Vello facial',
+    'cabeza': 'Tocado', 'arma': 'Arma',
   };
 
-  /// Tintes elegibles por el jugador (clave → color por defecto en hex).
+  static const Map<String, String> _etiquetaOpcion = {
+    'atletico': 'Atlético', 'tunica': 'Túnica', 'pantalon': 'Pantalón',
+    'botas': 'Grebas', 'short': 'Pantaloneta', 'falda': 'Faldón',
+    'grunido': 'Gruñido', 'baculo': 'Báculo', 'punos': 'Puños',
+    'coleta': 'Cola alta',
+  };
+
+  static String etiquetaOpcion(String id) =>
+      _etiquetaOpcion[id] ?? '${id[0].toUpperCase()}${id.substring(1)}';
+
+  /// Partes que se pueden elegir: la guerrera no lleva vello facial.
+  static List<String> slotsDe(Map<String, String> elegidas) => [
+        for (final s in partes.keys)
+          if (s != 'vello' || elegidas['genero'] != 'guerrera') s,
+      ];
+
+  /// Al cambiar de personaje, un peinado y unas cejas que le van bien.
+  static Map<String, String> aspectoInicial(String genero) =>
+      genero == 'guerrera'
+          ? const {'genero': 'guerrera', 'cabello': 'largo', 'cejas': 'finas'}
+          : const {'genero': 'guerrero', 'cabello': 'corto', 'cejas': 'rectas'};
+
+  /// Colores elegibles (clave → color inicial).
   static const Map<String, String> tintesDefault = {
     'piel': '#E0AC69',
     'cabello': '#3B2A1E',
-    'ojos': '#5B3A29',
+    'ojos': '#FFC107',
     'principal': '#7C4DFF',
     'secundario': '#455A64',
   };
 
-  /// Color fijo del metal (arma); no es elegible.
-  static const Color metal = Color(0xFFB0BEC5);
-
-  static const Map<String, String> etiquetaSlot = {
-    'cuerpo': 'Cuerpo', 'piernas': 'Piernas', 'torso': 'Torso', 'manos': 'Manos',
-    'cabello': 'Cabello', 'ojos': 'Ojos', 'cejas': 'Cejas', 'boca': 'Boca',
-    'vello': 'Vello facial', 'cabeza': 'Tocado', 'arma': 'Arma',
-  };
-
   static const Map<String, String> etiquetaTinte = {
-    'piel': 'Piel', 'cabello': 'Cabello', 'ojos': 'Ojos',
+    'piel': 'Piel', 'cabello': 'Cabello', 'ojos': 'Ojos y energía',
     'principal': 'Ropa principal', 'secundario': 'Ropa secundaria',
   };
 
-  /// Paleta ofrecida en el selector de color.
-  static const List<String> paleta = [
-    '#E0AC69', '#C68642', '#8D5524', '#FFDBAC', '#3B2A1E', '#0B0B0B',
+  static const _ropa = [
     '#7C4DFF', '#E53935', '#4CAF50', '#FFC107', '#03A9F4', '#FF7043',
-    '#9C27B0', '#26A69A', '#455A64', '#ECEFF1', '#D4AF37', '#5B3A29',
+    '#26A69A', '#9C27B0', '#D4AF37', '#455A64', '#ECEFF1', '#0B0B0B', '#5B3A29',
   ];
 
-  /// Partes por defecto (avatar inicial coherente).
-  static Map<String, String> partesDefault() => {
-        for (final slot in ordenZ) slot: partes[slot]!.first,
-      };
+  /// Colores ofrecidos para cada tinte.
+  static const Map<String, List<String>> paleta = {
+    'piel': ['#FFDBAC', '#E0AC69', '#C68642', '#8D5524', '#5B3A29'],
+    'cabello': [
+      '#0B0B0B', '#3B2A1E', '#8A4B22', '#D4AF37', '#ECEFF1', '#E53935',
+      '#03A9F4', '#9C27B0', '#4CAF50',
+    ],
+    'ojos': [
+      '#FFC107', '#FF7043', '#E53935', '#4CAF50', '#26E0C0', '#03A9F4',
+      '#9C4DFF', '#FF4DB8',
+    ],
+    'principal': _ropa,
+    'secundario': _ropa,
+  };
 
-  static String url(String slot, String parteId) => '$_base/$slot/$parteId.png';
+  static Map<String, String> partesDefault() =>
+      {for (final e in partes.entries) e.key: e.value.first};
+
+  /// Rellena lo que falte o ya no exista en un perfil guardado.
+  static Map<String, String> completar(Map<String, String> elegidas) => {
+        for (final e in partes.entries)
+          e.key: e.value.contains(elegidas[e.key])
+              ? elegidas[e.key]!
+              : e.value.first,
+      };
 
   static Color color(String hex, {Color porDefecto = const Color(0xFF7C4DFF)}) {
     if (hex.length != 7 || !hex.startsWith('#')) return porDefecto;
     final v = int.tryParse(hex.substring(1), radix: 16);
     return v == null ? porDefecto : Color(0xFF000000 | v);
-  }
-
-  /// Color resuelto para un slot dados los tintes del jugador.
-  static Color colorDeSlot(String slot, Map<String, String> tintes) {
-    final clave = tinteDeSlot[slot];
-    if (clave == null) return metal;
-    if (clave == 'metal') return metal;
-    if (clave.startsWith('#')) return color(clave);
-    final hex = tintes[clave] ?? tintesDefault[clave] ?? '#7C4DFF';
-    return color(hex);
   }
 }

@@ -20,6 +20,9 @@ class ResultadoPage extends StatefulWidget {
   /// Bonus de recompensa por eventos (ej. flaqueza: +0.2 si no se rindió).
   final double bonusRecompensa;
 
+  /// Enemigos vencidos en este combate, aunque al final se haya perdido.
+  final int enemigosDerrotados;
+
   const ResultadoPage({
     super.key,
     required this.nivel,
@@ -30,6 +33,7 @@ class ResultadoPage extends StatefulWidget {
     this.desaciertos = 0,
     required this.duracionSegundos,
     this.bonusRecompensa = 0,
+    this.enemigosDerrotados = 0,
   });
 
   @override
@@ -59,6 +63,7 @@ class _ResultadoPageState extends State<ResultadoPage> {
         desaciertos: widget.desaciertos,
         duracionSegundos: widget.duracionSegundos,
         bonusRecompensa: widget.bonusRecompensa,
+        enemigosDerrotados: widget.enemigosDerrotados,
       );
       if (mounted) setState(() => _resultado = resultado);
     } catch (e) {
@@ -187,6 +192,9 @@ class _ResultadoPageState extends State<ResultadoPage> {
                           if (widget.victoria && widget.bonusRecompensa > 0)
                             _filaStat(Icons.psychology, 'Bonus de aguante',
                                 '+${(widget.bonusRecompensa * 100).round()}%'),
+                          if (widget.enemigosDerrotados > 0)
+                            _filaStat(Icons.sports_mma, 'Enemigos derrotados',
+                                '+${widget.enemigosDerrotados}'),
                           if (_resultado!.subioDeNivel) ...[
                             const SizedBox(height: 20),
                             Container(

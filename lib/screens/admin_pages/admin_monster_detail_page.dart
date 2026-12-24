@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import 'package:push_warrior/models/enums.dart';
 import 'package:push_warrior/models/monstruo.dart';
+import 'package:push_warrior/screens/combate/widgets/enemigo_animado.dart';
+import 'package:push_warrior/services/enemigos_service.dart';
 import 'package:push_warrior/services/firestore_service.dart';
 import 'package:push_warrior/services/github_storage_service.dart';
 import 'package:push_warrior/utils/image_utils.dart';
@@ -45,6 +47,10 @@ class _AdminMonsterDetailPageState extends State<AdminMonsterDetailPage> {
 
   bool _guardando = false;
 
+  /// El panel mostraba los GIF viejos aunque el juego ya usara el diseño nuevo.
+  final _enemigosService = EnemigosService();
+  EnemigoRedisenado? _redisenado;
+
   @override
   void initState() {
     super.initState();
@@ -60,6 +66,9 @@ class _AdminMonsterDetailPageState extends State<AdminMonsterDetailPage> {
     _critProbController = TextEditingController(text: m.critProb.toString());
     _critMultController = TextEditingController(text: m.critMult.toString());
     _tier = m.tier;
+    _enemigosService.cargar(m).then((e) {
+      if (mounted && e != null) setState(() => _redisenado = e);
+    });
   }
 
   Future<void> seleccionarArchivo(Function(File) onSelected) async {
@@ -169,6 +178,7 @@ class _AdminMonsterDetailPageState extends State<AdminMonsterDetailPage> {
 
   Widget _animacion({
     required String titulo,
+    required String accion,
     required String urlActual,
     required File? archivoNuevo,
     required VoidCallback onTap,
@@ -180,6 +190,16 @@ class _AdminMonsterDetailPageState extends State<AdminMonsterDetailPage> {
         const SizedBox(height: 8),
         archivoNuevo != null
             ? Image.file(archivoNuevo, height: 100)
+            : _redisenado != null
+            ? SizedBox(
+                height: 160,
+                width: 160,
+                child: EnemigoAnimado(
+                  enemigo: _redisenado!,
+                  accion: accion,
+                  repetir: true,
+                ),
+              )
             : Image.network(ImageUtils.noCache(urlActual), height: 100),
         const SizedBox(height: 8),
         ElevatedButton(onPressed: onTap, child: const Text("Cambiar animación")),
@@ -252,27 +272,38 @@ class _AdminMonsterDetailPageState extends State<AdminMonsterDetailPage> {
 
             const SizedBox(height: 24),
             const Text("Animaciones", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            if (_redisenado != null)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                  "Diseño nuevo. Si subes un GIF aquí, solo lo verán las versiones anteriores de la app.",
+                ),
+              ),
             const SizedBox(height: 8),
             _animacion(
               titulo: "Idle",
+              accion: 'idle',
               urlActual: widget.monstruo.animaciones['idle'] ?? '',
               archivoNuevo: idleGif,
               onTap: () => seleccionarArchivo((f) => idleGif = f),
             ),
             _animacion(
               titulo: "Attack",
+              accion: 'attack',
               urlActual: widget.monstruo.animaciones['attack'] ?? '',
               archivoNuevo: attackGif,
               onTap: () => seleccionarArchivo((f) => attackGif = f),
             ),
             _animacion(
               titulo: "Damage",
+              accion: 'damage',
               urlActual: widget.monstruo.animaciones['damage'] ?? '',
               archivoNuevo: damageGif,
               onTap: () => seleccionarArchivo((f) => damageGif = f),
             ),
             _animacion(
               titulo: "Death",
+              accion: 'death',
               urlActual: widget.monstruo.animaciones['death'] ?? '',
               archivoNuevo: deathGif,
               onTap: () => seleccionarArchivo((f) => deathGif = f),
@@ -296,6 +327,7 @@ class _AdminMonsterDetailPageState extends State<AdminMonsterDetailPage> {
 
   @override
   void dispose() {
+    _enemigosService.cerrar();
     _nombreController.dispose();
     _descripcionController.dispose();
     _vidaController.dispose();

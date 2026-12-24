@@ -49,23 +49,21 @@ class Usuario {
   /// Último día que completó un combate/entrenamiento (para la racha).
   Timestamp? ultimoEntrenamiento;
 
-  // ---- Avatar LEGACY (ícono + color; ver lib/utils/avatares.dart) ----
-  /// Clave del ícono elegido ('' = sin avatar, se muestra la inicial).
+  /// Enemigos vencidos en combate y caminando: hacen más fornido al personaje.
+  /// null = aún no se ha contado (lo resuelve CrecimientoService).
+  int? enemigosDerrotados;
+
+  // ---- Avatar viejo (ícono + color): ya no se usa, se conserva el dato ----
   String avatarIcono;
 
-  /// Color de fondo del avatar en hex (#RRGGBB).
   String avatarColor;
 
   // ---- Avatar MODULAR por capas (ver lib/utils/avatar_partes.dart) ----
-  /// Parte elegida por slot: {cuerpo, piernas, torso, cabeza, arma} → id.
-  /// Vacío = el jugador aún no usa el avatar modular (cae al legacy).
+  /// Parte elegida por slot → id. Vacío = el guerrero inicial.
   Map<String, String> avatarPartes;
 
   /// Tintes elegidos: {piel, principal, secundario} → hex (#RRGGBB).
   Map<String, String> avatarTintes;
-
-  /// true si el jugador ya configuró el avatar modular.
-  bool get tieneAvatarModular => avatarPartes.isNotEmpty;
 
   Usuario({
     required this.uid,
@@ -82,6 +80,7 @@ class Usuario {
     this.danioBase = 10,
     this.racha = 0,
     this.ultimoEntrenamiento,
+    this.enemigosDerrotados,
     this.avatarIcono = '',
     this.avatarColor = '',
     Map<String, String>? avatarPartes,
@@ -104,6 +103,7 @@ class Usuario {
       'danio_base': danioBase,
       'racha': racha,
       'ultimo_entrenamiento': ultimoEntrenamiento,
+      'enemigos_derrotados': ?enemigosDerrotados,
       'avatar_icono': avatarIcono,
       'avatar_color': avatarColor,
       'avatar_partes': avatarPartes,
@@ -127,6 +127,7 @@ class Usuario {
       danioBase: map['danio_base'] ?? 10,
       racha: map['racha'] ?? 0,
       ultimoEntrenamiento: map['ultimo_entrenamiento'],
+      enemigosDerrotados: (map['enemigos_derrotados'] as num?)?.toInt(),
       avatarIcono: map['avatar_icono'] ?? '',
       avatarColor: map['avatar_color'] ?? '',
       avatarPartes: (map['avatar_partes'] as Map?)

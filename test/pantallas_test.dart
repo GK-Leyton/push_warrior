@@ -1,0 +1,98 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:push_warrior/models/enums.dart';
+import 'package:push_warrior/models/monstruo.dart';
+import 'package:push_warrior/models/usuario.dart';
+import 'package:push_warrior/screens/jugador/caminar_page.dart';
+import 'package:push_warrior/screens/jugador/editor_guerrero_page.dart';
+import 'package:push_warrior/services/caminata_service.dart';
+import 'package:push_warrior/theme/app_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+// PANTALLAS=carpeta flutter test test/pantallas_test.dart  → guarda PNG.
+final carpeta = Platform.environment['PANTALLAS'];
+
+Usuario usuario() => Usuario.fromMap('u', {'nombre': 'Prueba', 'enemigos_derrotados': 300});
+
+Future<void> montar(WidgetTester t, Widget w) async {
+  t.view.physicalSize = const Size(720, 1280);
+  t.view.devicePixelRatio = 2; // 360 × 640: un teléfono pequeño
+  addTearDown(t.view.reset);
+  await t.pumpWidget(RepaintBoundary(
+    child: MaterialApp(theme: AppTheme.tema, debugShowCheckedModeBanner: false, home: w),
+  ));
+  for (var i = 0; i < 8; i++) {
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+    await t.pump(const Duration(milliseconds: 60));
+  }
+}
+
+Future<void> foto(WidgetTester t, String nombre) async {
+  if (carpeta == null) return;
+  await t.runAsync(() async {
+    final img = await t.renderObject<RenderRepaintBoundary>(find.byType(RepaintBoundary).first).toImage(pixelRatio: 1.5);
+    final png = await img.toByteData(format: ui.ImageByteFormat.png);
+    File('$carpeta/$nombre.png').writeAsBytesSync(png!.buffer.asUint8List());
+  });
+}
+
+void contador(WidgetTester t, Map<String, dynamic> Function() estado) {
+  t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('push_warrior/pasos'),
+      (c) async => c.method == 'estado' ? estado() : true);
+}
+
+Map<String, dynamic> estado(int pasos, {bool encendido = true}) => {
+      'sensor': true, 'permiso': encendido, 'encendido': encendido,
+      'fecha': '2026-12-24', 'pasos': pasos, 'historial': <String, int>{},
+    };
+
+void main() {
+  setUpAll(() async {
+    if (carpeta == null) return;
+    // Las pruebas pintan cuadros en vez de letras si no se carga una fuente.
+    final bytes = File('C:/Windows/Fonts/segoeui.ttf').readAsBytesSync();
+    for (final f in ['Roboto', 'Segoe UI']) {
+      await (FontLoader(f)..addFont(Future.value(ByteData.sublistView(bytes)))).load();
+    }
+  });
+
+  testWidgets('el editor cabe en un teléfono pequeño y cambia a guerrera', (t) async {
+    await montar(t, EditorGuerreroPage(usuario: usuario()));
+    await foto(t, 'editor_1');
+    await t.tap(find.text('Guerrera'));
+    for (var i = 0; i < 6; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    expect(find.text('Crea tu guerrera'), findsOneWidget);
+    await foto(t, 'editor_2');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('la pestaña Caminar invita a empezar y luego baja la vida', (t) async {
+    final m = Monstruo(
+        id: 'golem', nombre: 'Gólem', descripcion: '', tier: MonstruoTier.jefe,
+        vida: 1, ataque: 1, imagenPortada: '', animaciones: const {});
+    SharedPreferences.setMockInitialValues(
+        {'rival_u': jsonEncode(Rival(m, '2026-12-24', 8000).toMap())});
+    var actual = estado(0, encendido: false);
+    contador(t, () => actual);
+    await montar(t, CaminarTab(usuario: usuario(), visible: true));
+    expect(find.text('Empezar a caminar'), findsOneWidget);
+    await foto(t, 'caminar_1');
+    actual = estado(4650);
+    await t.pump(const Duration(seconds: 3));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('3.350'), findsOneWidget);
+    expect(find.text('4.650 pasos hoy'), findsOneWidget);
+    await foto(t, 'caminar_2');
+    await t.pumpWidget(const SizedBox());
+  });
+}

@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../models/nivel.dart';
 import '../../models/usuario.dart';
+import '../../services/crecimiento_service.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_theme.dart';
 import '../combate/combate_page.dart';
+import 'caminar_page.dart';
 import 'mapa_niveles_page.dart';
 import 'perfil_page.dart';
 import 'tienda_page.dart';
@@ -23,6 +25,7 @@ class HomeJugadorPage extends StatefulWidget {
 
 class _HomeJugadorPageState extends State<HomeJugadorPage> {
   final _firestore = FirestoreService();
+  final _crecimiento = CrecimientoService();
 
   late Usuario _usuario = widget.usuario;
   int _indice = 0;
@@ -36,7 +39,9 @@ class _HomeJugadorPageState extends State<HomeJugadorPage> {
   Future<void> _recargarUsuario() async {
     try {
       final usuario = await _firestore.obtenerUsuario(_usuario.uid);
-      if (usuario != null && mounted) {
+      if (usuario == null) return;
+      await _crecimiento.cargar(usuario);
+      if (mounted) {
         setState(() => _usuario = usuario);
       }
     } catch (_) {
@@ -57,14 +62,23 @@ class _HomeJugadorPageState extends State<HomeJugadorPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      // IndexedStack mantiene vivos los 3 tabs (preserva scroll y evita que el
+      // IndexedStack mantiene vivos los tabs (preserva scroll y evita que el
       // historial del Perfil re-consulte Firestore en cada cambio de pestaña).
       body: IndexedStack(
         index: _indice,
         children: [
-          MapaNivelesTab(usuario: _usuario, onJugar: _jugarNivel),
-          TiendaTab(usuario: _usuario, onActualizado: _recargarUsuario),
-          PerfilTab(usuario: _usuario, onActualizado: _recargarUsuario),
+          for (final (i, tab) in [
+            MapaNivelesTab(usuario: _usuario, onJugar: _jugarNivel),
+            CaminarTab(
+              usuario: _usuario,
+              visible: _indice == 1,
+              onVictoria: _recargarUsuario,
+            ),
+            TiendaTab(usuario: _usuario, onActualizado: _recargarUsuario),
+            PerfilTab(usuario: _usuario, onActualizado: _recargarUsuario),
+          ].indexed)
+            // Las animaciones de las pestañas ocultas no gastan batería.
+            TickerMode(enabled: i == _indice, child: tab),
         ],
       ),
       bottomNavigationBar: Container(
@@ -86,6 +100,11 @@ class _HomeJugadorPageState extends State<HomeJugadorPage> {
               icon: Icon(Icons.map_outlined),
               selectedIcon: Icon(Icons.map),
               label: 'Niveles',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.directions_walk_outlined),
+              selectedIcon: Icon(Icons.directions_walk),
+              label: 'Caminar',
             ),
             NavigationDestination(
               icon: Icon(Icons.storefront_outlined),

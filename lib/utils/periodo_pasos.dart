@@ -1,6 +1,6 @@
-enum TipoPeriodo { dia, semana, mes }
+enum TipoPeriodo { dia, semana, mes, anio }
 
-/// Un día, una semana (de lunes a domingo) o un mes, con sus pasos.
+/// Un día, una semana (de lunes a domingo), un mes o un año, con sus pasos.
 class PeriodoPasos {
   final TipoPeriodo tipo;
   final DateTime inicio;
@@ -25,6 +25,10 @@ class PeriodoPasos {
       TipoPeriodo.mes => (
           DateTime(hoy.year, hoy.month - atras),
           DateTime(hoy.year, hoy.month - atras + 1)
+        ),
+      TipoPeriodo.anio => (
+          DateTime(hoy.year - atras),
+          DateTime(hoy.year - atras + 1)
         ),
     };
     final dias = <int?>[];
@@ -52,8 +56,23 @@ class PeriodoPasos {
     'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo', //
   ];
 
+  /// 1 es lunes.
+  static String diaSemana(int n) => _semana[n - 1];
+
   static String textoDia(DateTime d) =>
       '${_semana[d.weekday - 1]} ${d.day} de ${_meses[d.month - 1]}';
+
+  /// Posición del día con más pasos, o null si no hay registros.
+  int? get mejorDia {
+    int? mejor;
+    for (var i = 0; i < dias.length; i++) {
+      final p = dias[i];
+      if (p != null && p > 0 && (mejor == null || p > dias[mejor]!)) mejor = i;
+    }
+    return mejor;
+  }
+
+  static String nombreMes(int mes) => _mayuscula(_meses[mes - 1]);
 
   String titulo(DateTime hoy) {
     final fin = fecha(dias.length - 1);
@@ -67,6 +86,8 @@ class PeriodoPasos {
                 '${fin.day} de ${_meses[fin.month - 1]}';
       case TipoPeriodo.mes:
         return _mayuscula('${_meses[inicio.month - 1]} de ${inicio.year}');
+      case TipoPeriodo.anio:
+        return '${inicio.year}';
     }
   }
 

@@ -28,6 +28,12 @@ class EstadoPasos {
     this.cuerpo,
   });
 
+  /// Todos los días conocidos, con el de hoy.
+  Map<String, int> get porDia => {
+        ...historial,
+        if (contando || pasos > 0) fecha: pasos,
+      };
+
   bool get contando => sensor && permiso && encendido;
 }
 

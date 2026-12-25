@@ -48,7 +48,7 @@ class CuentaPasosTest {
     @Test
     fun conservaSoloLosUltimosDias() {
         val c = CuentaPasos()
-        for (d in 0 until 450) c.pasarA("%04d-%02d-%02d".format(2026 + d / 336, 1 + d / 28 % 12, 1 + d % 28))
+        for (d in 0 until CuentaPasos.DIAS + 50) c.pasarA("%04d-%02d-%02d".format(2026 + d / 336, 1 + d / 28 % 12, 1 + d % 28))
         assertEquals(CuentaPasos.DIAS, c.historial.size)
     }
 

@@ -39,7 +39,7 @@ class CuentaPasos(
     }
 
     companion object {
-        const val DIAS = 400
+        const val DIAS = 1100 // tres años, para comparar uno con otro
         const val PASOS_POR_MINUTO = 180
     }
 }

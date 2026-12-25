@@ -7,14 +7,18 @@ import '../../models/monstruo.dart';
 import '../../models/usuario.dart';
 import '../../services/caminata_service.dart';
 import '../../services/enemigos_service.dart';
+import '../../services/objetivo_service.dart';
 import '../../services/pasos_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/esfuerzo.dart';
+import '../../utils/racha_pasos.dart';
 import '../combate/widgets/enemigo_animado.dart';
 import 'album_caminata_page.dart';
 import 'resumen_pasos_page.dart';
 import 'widgets/cuerpo_dialog.dart';
 import 'widgets/datos_pasos.dart';
+import 'widgets/objetivo_dialog.dart';
+import 'widgets/racha_card.dart';
 
 /// Pestaña del rival diario: se derrota caminando.
 class CaminarTab extends StatefulWidget {
@@ -38,8 +42,10 @@ class CaminarTab extends StatefulWidget {
 class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
   late final _caminata = CaminataService(widget.usuario.uid);
   final _enemigos = EnemigosService();
+  late final _objetivo = ObjetivoService(widget.usuario.uid);
 
   DiaCaminata? _dia;
+  Objetivos? _objetivos;
   EnemigoRedisenado? _dibujo;
   String? _dibujoDe;
   Timer? _reloj;
@@ -96,11 +102,13 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
     try {
       final antes = _dia;
       final dia = await _caminata.actualizar(widget.usuario);
+      final objetivos = _objetivos ?? await _objetivo.leer();
       // Android pudo cerrar el contador: al abrir la app se vuelve a levantar.
       if (alAbrir && dia.pasos.contando) await _caminata.pasos.iniciar();
       if (!mounted) return;
       setState(() {
         _dia = dia;
+        _objetivos = objetivos;
         _fallo = false;
         if (antes != null && dia.pasos.pasos > antes.pasos.pasos) _golpear();
       });
@@ -110,6 +118,14 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
         _celebrar(dia);
       } else if (dia.escapado != null && dia.pasos.contando) {
         _avisar('${dia.escapado!.nombre} escapó. Volverá otro día.');
+      } else if (antes != null && antes.pasos.fecha == dia.pasos.fecha) {
+        final meta = objetivos.para(dia.pasos.fecha);
+        if (meta != null &&
+            antes.pasos.pasos < meta &&
+            dia.pasos.pasos >= meta) {
+          final r = RachaPasos(dia.pasos.porDia, dia.pasos.fecha, objetivos);
+          _avisar('¡Objetivo cumplido! Racha de ${RachaPasos.texto(r.actual)}.');
+        }
       }
     } catch (e) {
       debugPrint('Caminata: $e');
@@ -204,11 +220,30 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
     await _actualizar();
   }
 
-  void _verResumen() => Navigator.of(context).push(
-    MaterialPageRoute(
-      builder: (_) => ResumenPasosPage(pasos: _caminata.pasos),
-    ),
-  );
+  Future<void> _cambiarObjetivo() async {
+    final e = _dia!.pasos;
+    final n = await pedirObjetivo(
+      context,
+      actual: _objetivos!.para(e.fecha),
+      sugerido: Objetivos.sugerido(e.porDia, e.fecha),
+    );
+    if (n == null) return;
+    final nuevos = _objetivos!.cambiar(e.fecha, n);
+    await _objetivo.guardar(nuevos);
+    if (mounted) setState(() => _objetivos = nuevos);
+  }
+
+  Future<void> _verResumen() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            ResumenPasosPage(pasos: _caminata.pasos, objetivo: _objetivo),
+      ),
+    );
+    // Allí también se puede cambiar el objetivo.
+    final o = await _objetivo.leer();
+    if (mounted) setState(() => _objetivos = o);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -219,8 +254,8 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
         title: const Text('Rival del día'),
         actions: [
           IconButton(
-            tooltip: 'Resumen de pasos',
-            icon: const Icon(Icons.bar_chart),
+            tooltip: 'Calendario y resúmenes',
+            icon: const Icon(Icons.calendar_month),
             onPressed: _verResumen,
           ),
           IconButton(
@@ -384,6 +419,13 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
     }
     return Column(
       children: [
+        RachaCard(
+          estado: e,
+          objetivos: _objetivos!,
+          alCambiarObjetivo: _cambiarObjetivo,
+          alAbrir: _verResumen,
+        ),
+        const SizedBox(height: 12),
         DatosPasos(
           pasos: e.pasos,
           cuerpo: e.cuerpo,
@@ -392,8 +434,8 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
         const SizedBox(height: 12),
         OutlinedButton.icon(
           onPressed: _verResumen,
-          icon: const Icon(Icons.bar_chart),
-          label: const Text('Ver por día, semana y mes'),
+          icon: const Icon(Icons.calendar_month),
+          label: const Text('Ver calendario y resúmenes'),
         ),
       ],
     );

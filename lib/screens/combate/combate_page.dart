@@ -14,14 +14,16 @@ import '../../models/nivel.dart';
 import '../../models/usuario.dart';
 import '../../services/enemigos_service.dart';
 import '../../services/firestore_service.dart';
+import '../../services/sonidos_service.dart';
 import '../../widgets/avatar_modular.dart';
 import '../../theme/app_theme.dart';
 import 'resultado_page.dart';
 import 'widgets/camara_ejercicio.dart';
 import 'widgets/enemigo_animado.dart';
+import 'widgets/espejo_batalla.dart';
 
-/// Pantalla del loop de combate: arena con el monstruo arriba,
-/// cámara con detección de ejercicio abajo. Cada rep válida golpea
+/// Pantalla del combate: un solo escenario con el enemigo de pie en su bioma y,
+/// delante, el espejo de batalla con la cámara que detecta el ejercicio. Cada rep válida golpea
 /// al monstruo a través del [CombateController].
 class CombatePage extends StatefulWidget {
   final Nivel nivel;
@@ -63,11 +65,15 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
   Timer? _timerMuerte;
   Timer? _timerResultado;
   bool _pausaAbierta = false;
+  int _ultimaVersionGolpeJugador = 0;
+  bool _repPerfecta = false;
+  final _sonidos = SonidosService.instancia;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _sonidos.preparar();
     _cargar();
   }
 
@@ -184,6 +190,15 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
     }
   }
 
+  void _onRep(ResultadoRep resultado) {
+    _repPerfecta = resultado == ResultadoRep.perfecta;
+    final activo = _controller?.fase == FaseCombate.enCurso;
+    if (activo && resultado == ResultadoRep.fallida) {
+      _sonidos.tocar(Efecto.fallo);
+    }
+    _controller?.repCompletada(resultado);
+  }
+
   void _onCombateCambio() {
     final controller = _controller;
     if (controller == null || !mounted) return;
@@ -200,6 +215,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
     // Mostrar brevemente la animación de daño cuando el monstruo recibe golpe.
     if (controller.versionGolpeMonstruo != _ultimaVersionGolpe) {
       _ultimaVersionGolpe = controller.versionGolpeMonstruo;
+      _sonidos.tocar(_repPerfecta ? Efecto.golpePerfecto : Efecto.golpe);
       _mostrandoDanioMonstruo = true;
       // El golpe interrumpe el ataque: si no, este se reanudaba cortado.
       _mostrandoAtaque = false;
@@ -209,7 +225,15 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
       });
     }
 
-    if (controller.versionAtaqueMonstruo != _ultimaVersionAtaque) {
+    final ataca = controller.versionAtaqueMonstruo != _ultimaVersionAtaque;
+    if (controller.versionGolpeJugador != _ultimaVersionGolpeJugador) {
+      _ultimaVersionGolpeJugador = controller.versionGolpeJugador;
+      // El ataque del enemigo ya trae su propio impacto.
+      if (!ataca) _sonidos.tocar(Efecto.teGolpean);
+    }
+
+    if (ataca) {
+      _sonidos.tocar(Efecto.enemigoAtaca);
       _ultimaVersionAtaque = controller.versionAtaqueMonstruo;
       _mostrandoAtaque = true;
       _mostrandoDanioMonstruo = false;
@@ -222,10 +246,15 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
     if (controller.versionMuerte != _ultimaVersionMuerte) {
       _ultimaVersionMuerte = controller.versionMuerte;
       _muriendo = controller.ultimoDerrotado;
+      _sonidos.tocar(Efecto.enemigoCae);
       _mostrandoDanioMonstruo = false;
       _timerMuerte?.cancel();
       _timerMuerte = Timer(_duracion(_muriendo, 'death', 1100), () {
-        if (mounted) setState(() => _muriendo = null);
+        if (!mounted) return;
+        setState(() => _muriendo = null);
+        if (controller.fase == FaseCombate.enCurso) {
+          _sonidos.tocar(Efecto.rugido); // llega el siguiente
+        }
       });
     }
 
@@ -238,8 +267,14 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
       final espera = controller.fase == FaseCombate.victoria
           ? _duracion(controller.ultimoDerrotado, 'death', 1000)
           : Duration.zero;
+      if (controller.fase == FaseCombate.derrota) {
+        _sonidos.tocar(Efecto.derrota);
+      }
       _timerResultado = Timer(espera, () {
         if (!mounted) return;
+        if (controller.fase == FaseCombate.victoria) {
+          _sonidos.tocar(Efecto.victoria);
+        }
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
             builder: (_) => ResultadoPage(
@@ -273,6 +308,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
   Future<void> _iniciarCombate() async {
     _controller?.iniciar();
     _musicaCtrl.iniciar();
+    _sonidos.tocar(Efecto.rugido);
   }
 
   Future<void> _pausar() async {
@@ -406,12 +442,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
               children: [
                 Transform.translate(
                   offset: Offset(sx * 3, sy * 3),
-                  child: Column(
-                    children: [
-                      Expanded(flex: 4, child: _buildArena(controller)),
-                      Expanded(flex: 5, child: _buildZonaCamara(controller)),
-                    ],
-                  ),
+                  child: _buildEscenario(controller),
                 ),
                 if (controller.oscuridadActiva)
                   IgnorePointer(
@@ -451,129 +482,141 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildArena(CombateController controller) {
+  Widget _buildEscenario(CombateController controller) {
     final m = _muriendo ?? controller.monstruoActual;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (_bioma != null && _bioma!.gifUrl.isNotEmpty)
-          Image.network(
-            _bioma!.gifUrl,
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => Container(color: Colors.black),
-          )
-        else
-          Container(color: Colors.black),
-        Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Colors.black.withValues(alpha: 0.5), Colors.transparent],
+    // El Reflejo es una sorpresa: no se asoma hasta que empieza la pelea.
+    final oculto = m != null &&
+        ReflejoJugador.esReflejo(m.base.id) &&
+        controller.fase == FaseCombate.preparado;
+    final redisenado = m == null ? null : _redisenados[m.base.id];
+    return EscenarioCombate(
+      colorProfundo: ColoresCombate.profundo(_bioma),
+      fondo: _bioma == null || _bioma!.gifUrl.isEmpty
+          ? const SizedBox.expand()
+          : Image.network(
+              _bioma!.gifUrl,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const SizedBox.expand(),
+            ),
+      suelo: redisenado?.suelo ?? .9,
+      enemigo: m == null || oculto
+          ? null
+          : ReflejoJugador.esReflejo(m.base.id)
+          ? _avatarReflejo(m)
+          : redisenado != null
+          ? _enemigoRedisenado(m, redisenado)
+          : Image.network(
+              _animacionMonstruo(m),
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const Icon(
+                Icons.bug_report,
+                color: Colors.white54,
+                size: 64,
+              ),
+            ),
+      cabecera: Row(
+        children: [
+          IconButton(
+            tooltip: 'Pausa',
+            onPressed: _pausar,
+            icon: const Icon(
+              Icons.pause_circle_outline,
+              color: Colors.white,
+              size: 30,
             ),
           ),
-        ),
-        SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    IconButton(
-                      onPressed: _pausar,
-                      icon: const Icon(
-                        Icons.pause_circle_outline,
-                        color: Colors.white,
-                        size: 30,
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        widget.nivel.nombre,
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    _chipTiempo(controller),
-                  ],
-                ),
-                if (m != null) ...[
-                  Expanded(
-                    child: ReflejoJugador.esReflejo(m.base.id)
-                        ? _avatarReflejo(m)
-                        : _redisenados[m.base.id] != null
-                        ? _enemigoRedisenado(m, _redisenados[m.base.id]!)
-                        : Image.network(
-                            _animacionMonstruo(m),
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
-                            errorBuilder: (_, _, _) => const Icon(
-                              Icons.bug_report,
-                              color: AppTheme.jade,
-                              size: 64,
-                            ),
-                          ),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (m.inmune)
-                        const Padding(
-                          padding: EdgeInsets.only(right: 8),
-                          child: Icon(
-                            Icons.shield,
-                            color: AppTheme.teal,
-                            size: 18,
-                          ),
-                        ),
-                      if (m.furiaActiva)
-                        const Padding(
-                          padding: EdgeInsets.only(right: 8),
-                          child: Icon(
-                            Icons.whatshot,
-                            color: AppTheme.peligro,
-                            size: 18,
-                          ),
-                        ),
-                      Flexible(
-                        child: Text(
-                          '${m.base.nombre} · ${m.base.tier.etiqueta}'
-                          '  (${controller.encuentroActualNumero}/${controller.totalEncuentros})',
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (controller.faseActualEtiqueta.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: _chipEvento(
-                        Icons.auto_mode,
-                        'Fase: ${controller.faseActualEtiqueta}',
-                      ),
-                    ),
-                  const SizedBox(height: 10),
-                  _barraVida(
-                    fraccion: m.fraccionVida,
-                    color: AppTheme.peligro,
-                    texto: '${m.vida.ceil()} / ${m.vidaMax.ceil()}',
-                  ),
-                  const SizedBox(height: 10),
-                  _chipsEventos(controller, m),
-                  const SizedBox(height: 12),
-                ],
-              ],
+          Expanded(
+            child: m == null
+                ? const SizedBox.shrink()
+                : _nombreEnemigo(controller, m),
+          ),
+          _chipTiempo(controller),
+        ],
+      ),
+      vidaEnemigo: m == null
+          ? const SizedBox.shrink()
+          : BarraVida(
+              // Con cada enemigo nuevo la barra aparece llena, sin subir sola.
+              key: ValueKey(controller.encuentroActualNumero),
+              fraccion: m.fraccionVida,
+              colores: BarraVida.enemigo,
+              texto: '${m.vida.ceil()} / ${m.vidaMax.ceil()}',
             ),
+      reglas: m == null
+          ? const SizedBox.shrink()
+          : _chipsEventos(controller, m),
+      espejo: CamaraEjercicio(
+        ejercicio: _ejercicioActual,
+        activo: controller.fase == FaseCombate.enCurso,
+        onResultado: _onRep,
+        espejado: widget.nivel.eventos.contains(EventoNivel.poseEspejada),
+        mentir: controller.feedbackMentirosoActivo,
+        mensaje: controller.ultimoEvento,
+        junto: ContadorReps(
+          reps: controller.repsTotales,
+          perfectas: controller.repsPerfectas,
+          ejercicio:
+              CatalogoEjercicios.infoPorId(
+                controller.ejercicioActualId,
+              )?.nombre ??
+              controller.ejercicioActualId,
+          estados: _estadosJugador(controller),
+        ),
+      ),
+      vidaJugador: BarraVida(
+        fraccion: controller.fraccionVidaJugador,
+        colores: BarraVida.jugador,
+        texto:
+            'Tú · ${controller.vidaJugador.ceil()} / ${controller.vidaMaxJugador.ceil()}',
+      ),
+    );
+  }
+
+  Widget _nombreEnemigo(CombateController controller, MonstruoEnCombate m) {
+    const sombra = [Shadow(color: Colors.black, blurRadius: 5)];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (m.inmune)
+              const Padding(
+                padding: EdgeInsets.only(right: 6),
+                child: Icon(Icons.shield, color: Color(0xFF7FE3DD), size: 17),
+              ),
+            if (m.furiaActiva)
+              const Padding(
+                padding: EdgeInsets.only(right: 6),
+                child: Icon(Icons.whatshot, color: Color(0xFFFF7A5C), size: 17),
+              ),
+            Flexible(
+              // Los nombres largos se achican en vez de cortarse.
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  m.base.nombre,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    shadows: sombra,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        Text(
+          controller.totalEncuentros > 1
+              ? '${m.base.tier.etiqueta} · ${controller.encuentroActualNumero} de ${controller.totalEncuentros}'
+              : m.base.tier.etiqueta,
+          style: const TextStyle(
+            color: ColoresCombate.oroClaro,
+            fontSize: 12,
+            shadows: sombra,
           ),
         ),
       ],
@@ -593,39 +636,27 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
     for (final e in m.eventos) {
       chips.add(_chipEvento(_iconoEventoMonstruo(e), e.etiqueta));
     }
+    if (controller.faseActualEtiqueta.isNotEmpty) {
+      chips.insert(
+        0,
+        _chipEvento(
+          Icons.auto_mode,
+          'Fase: ${controller.faseActualEtiqueta}',
+        ),
+      );
+    }
     if (chips.isEmpty) return const SizedBox.shrink();
-    return Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 8,
-      runSpacing: 6,
-      children: chips,
+    // Una sola línea: si hay muchas reglas se desliza y no le quita espacio
+    // al espejo.
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Row(spacing: 8, children: chips),
     );
   }
 
-  Widget _chipEvento(IconData icono, String etiqueta) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: AppTheme.superficie.withValues(alpha: 0.78),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: AppTheme.celadon.withValues(alpha: 0.4),
-          width: 1,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icono, size: 13, color: AppTheme.celadon),
-          const SizedBox(width: 6),
-          Text(
-            etiqueta,
-            style: const TextStyle(color: Colors.white, fontSize: 11),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _chipEvento(IconData icono, String etiqueta) =>
+      Ficha(etiqueta, icono: icono);
 
   IconData _iconoEventoNivel(EventoNivel e) {
     switch (e) {
@@ -829,7 +860,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
 
   /// Indicadores en vivo de los eventos de riesgo/recompensa del jugador
   /// (combo de sobrecarga, medidor de carga, fase de intervalos).
-  Widget _indicadoresJugador(CombateController controller) {
+  List<Widget> _estadosJugador(CombateController controller) {
     final activos = controller.eventosNivelActivos;
     final chips = <Widget>[];
     if (activos.contains(EventoNivel.sobrecarga) &&
@@ -860,7 +891,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
                 'ESPRINT',
                 AppTheme.peligro,
               )
-            : _chipVivo(Icons.self_improvement, 'DESCANSO', AppTheme.teal),
+            : _chipVivo(Icons.self_improvement, 'DESCANSO', const Color(0xFF7FE3DD)),
       );
     }
     if (activos.contains(EventoNivel.comboPerfecto) &&
@@ -873,192 +904,27 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
         ),
       );
     }
-    if (chips.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Wrap(spacing: 8, runSpacing: 6, children: chips),
-    );
+    return chips;
   }
 
-  Widget _chipVivo(IconData icono, String texto, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: AppTheme.superficie.withValues(alpha: 0.82),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.85), width: 1.2),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icono, size: 14, color: color),
-          const SizedBox(width: 6),
-          Text(
-            texto,
-            style: TextStyle(
-              color: color,
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _chipVivo(IconData icono, String texto, Color color) =>
+      Ficha(texto, icono: icono, color: color, tamano: 12);
 
   Widget _chipTiempo(CombateController controller) {
     final restantes = controller.segundosRestantes;
     final segundos = restantes ?? controller.segundosTranscurridos;
-    final urgente = restantes != null && restantes <= 15;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: urgente
-            ? AppTheme.peligro.withValues(alpha: 0.85)
-            : AppTheme.superficie.withValues(alpha: 0.78),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: (urgente ? AppTheme.peligro : AppTheme.celadon).withValues(
-            alpha: 0.4,
-          ),
-          width: 1,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            restantes != null ? Icons.timer : Icons.schedule,
-            color: Colors.white,
-            size: 16,
-          ),
-          const SizedBox(width: 4),
-          Text(
-            '${(segundos ~/ 60).toString().padLeft(2, '0')}:${(segundos % 60).toString().padLeft(2, '0')}',
-            style: const TextStyle(color: Colors.white),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildZonaCamara(CombateController controller) {
-    final info = CatalogoEjercicios.infoPorId(controller.ejercicioActualId);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        CamaraEjercicio(
-          ejercicio: _ejercicioActual,
-          activo: controller.fase == FaseCombate.enCurso,
-          onResultado: controller.repCompletada,
-          espejado: widget.nivel.eventos.contains(EventoNivel.poseEspejada),
-          mentir: controller.feedbackMentirosoActivo,
-        ),
-        Positioned(
-          left: 16,
-          right: 16,
-          bottom: 16,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (controller.ultimoEvento.isNotEmpty)
-                Center(
-                  child: Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.superficie.withValues(alpha: 0.82),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: AppTheme.celadon.withValues(alpha: 0.4),
-                        width: 1,
-                      ),
-                    ),
-                    child: Text(
-                      controller.ultimoEvento,
-                      style: const TextStyle(
-                        color: AppTheme.celadon,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.superficie.withValues(alpha: 0.82),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: AppTheme.celadon.withValues(alpha: 0.35),
-                        width: 1,
-                      ),
-                    ),
-                    child: Text(
-                      '${info?.nombre ?? controller.ejercicioActualId} · ${controller.repsTotales} reps',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              _indicadoresJugador(controller),
-              _barraVida(
-                fraccion: controller.fraccionVidaJugador,
-                color: AppTheme.celadon,
-                texto:
-                    'Tú: ${controller.vidaJugador.ceil()} / ${controller.vidaMaxJugador.ceil()}',
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _barraVida({
-    required double fraccion,
-    required Color color,
-    required String texto,
-  }) {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(11),
-          child: LinearProgressIndicator(
-            value: fraccion,
-            minHeight: 22,
-            backgroundColor: AppTheme.fondo.withValues(alpha: 0.6),
-            valueColor: AlwaysStoppedAnimation(color),
-          ),
-        ),
-        Text(
-          texto,
-          style: const TextStyle(
-            color: Colors.black,
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ],
+    return Ficha(
+      '${(segundos ~/ 60).toString().padLeft(2, '0')}:${(segundos % 60).toString().padLeft(2, '0')}',
+      icono: restantes != null ? Icons.timer : Icons.schedule,
+      tamano: 13.5,
+      destacada: restantes != null && restantes <= 15,
     );
   }
 
   Widget _buildOverlayInicio(CombateController controller) {
     final info = CatalogoEjercicios.infoPorId(controller.ejercicioActualId);
     return Container(
-      color: Colors.black.withValues(alpha: 0.92),
+      color: Colors.black.withValues(alpha: 0.8),
       child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(32),
@@ -1079,7 +945,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
               Text(
                 widget.nivel.descripcion,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: AppTheme.jade),
+                style: const TextStyle(color: Colors.white70),
               ),
               const SizedBox(height: 28),
               Text(
@@ -1099,7 +965,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
                     for (final evento in widget.nivel.eventos)
                       Chip(
                         label: Text(evento.etiqueta),
-                        backgroundColor: AppTheme.superficieAlta,
+                        backgroundColor: ColoresCombate.velo,
                         side: BorderSide(
                           color: AppTheme.celadon.withValues(alpha: 0.4),
                           width: 1,
@@ -1122,7 +988,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
                 onPressed: () => Navigator.of(context).pop(),
                 child: const Text(
                   'Volver',
-                  style: TextStyle(color: AppTheme.jade),
+                  style: TextStyle(color: Colors.white70),
                 ),
               ),
             ],

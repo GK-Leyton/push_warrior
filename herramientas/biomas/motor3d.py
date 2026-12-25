@@ -3,6 +3,7 @@
 La geometria se calcula una sola vez. Cada luz queda en su propia imagen y en cada
 cuadro solo se suman con su intensidad del momento: asi todo late sin recalcular nada.
 """
+import colorsys
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
 
@@ -15,7 +16,17 @@ def norma(a): return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1
 def mezcla(a, b, t): return a + (b - a) * t
 def tramo(a, b, x):
     t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
-def lineal(*c): return (np.array(c, F) / 255) ** 2.2
+VARIANTE = ''            # '', 'angel' o 'evil'
+
+
+def lineal(*c):
+    """Color de pantalla a lineal. Las versiones angelical y malvada cambian aqui TODOS los colores de la escena."""
+    c = np.array(c, float) / 255
+    if VARIANTE:
+        h, l, s = colorsys.rgb_to_hls(*c); oro = .05 < h < .18 and s > .4; vivo = s > .8 and l > .5
+        if VARIANTE == 'angel': c = np.array(colorsys.hls_to_rgb(h, .25 + .72 * l, s) if oro else colorsys.hls_to_rgb(.58, .5 + .4 * l, .75) if vivo else colorsys.hls_to_rgb(.6, .36 + .62 * l, s * .5))
+        else: c = np.array(colorsys.hls_to_rgb(.03, l * .82, 1.) if oro else colorsys.hls_to_rgb(.985, .5, .95) if vivo else colorsys.hls_to_rgb(.97, l * .6, s * .4))
+    return (np.clip(c, 0, 1) ** 2.2).astype(F)
 
 
 # ---------- ruido ----------
@@ -163,11 +174,11 @@ def reduce(im, k=2):
 def late(u, ciclos, fase=0.): return .5 + .5 * np.sin(TAU * (ciclos * u + fase))
 
 
-def fluye(campo, dx, dy, u):
+def fluye(campo, dx, dy, u, salto=211):
     """Arrastra `campo` sin fin: dos copias desfasadas que se relevan. (dx, dy) en pixeles por bucle."""
     n, m = campo.shape; Y, X = np.mgrid[0:n, 0:m].astype(F); r = 0; w2 = 0
     for f in (0, .5):
-        k = (u + f) % 1; w = 1 - abs(2 * k - 1); r = r + w * map_coordinates(campo, [Y - dy * (k - .5) + f * 211, X - dx * (k - .5) + f * 137], order=1, mode='mirror', prefilter=False); w2 += w * w
+        k = (u + f) % 1; w = 1 - abs(2 * k - 1); r = r + w * map_coordinates(campo, [Y - dy * (k - .5) + f * salto, X - dx * (k - .5) + f * 137], order=1, mode='mirror', prefilter=False); w2 += w * w
     return (r - campo.mean()) / np.sqrt(w2) + campo.mean()   # iguala el contraste al relevarse
 
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/nivel.dart';
 import '../../models/usuario.dart';
+import '../../services/sonidos_service.dart';
 import '../../services/crecimiento_service.dart';
 import '../../services/firestore_service.dart';
 import '../../theme/app_theme.dart';
@@ -33,6 +34,7 @@ class _HomeJugadorPageState extends State<HomeJugadorPage> {
   @override
   void initState() {
     super.initState();
+    SonidosService.instancia.preparar(); // listos antes del primer combate
     _recargarUsuario();
   }
 

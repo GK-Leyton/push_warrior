@@ -25,7 +25,6 @@ class _EditorGuerreroPageState extends State<EditorGuerreroPage> {
   };
   String _slot = AvatarPartes.partes.keys.first;
   int _ataques = 0;
-  bool _reflejo = false;
 
   void _elegir(String id) => setState(() {
         _partes[_slot] = id;
@@ -126,7 +125,7 @@ class _EditorGuerreroPageState extends State<EditorGuerreroPage> {
       margin: const EdgeInsets.symmetric(horizontal: 20),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: _reflejo ? const Color(0xFF1B1420) : AppTheme.celadon,
+        color: AppTheme.celadon,
         borderRadius: BorderRadius.circular(AppTheme.radio),
       ),
       child: Stack(
@@ -136,7 +135,6 @@ class _EditorGuerreroPageState extends State<EditorGuerreroPage> {
               partes: _partes,
               tintes: _tintes,
               derrotados: widget.usuario.enemigosDerrotados ?? 0,
-              reflejo: _reflejo,
               accion: _ataques == 0
                   ? AccionGuerrero.reposo
                   : AccionGuerrero.ataque,
@@ -150,15 +148,6 @@ class _EditorGuerreroPageState extends State<EditorGuerreroPage> {
               tooltip: 'Atacar',
               onPressed: () => setState(() => _ataques++),
               icon: const Icon(Icons.bolt),
-            ),
-          ),
-          Positioned(
-            right: 8,
-            bottom: 8,
-            child: IconButton.filled(
-              tooltip: _reflejo ? 'Ver personaje' : 'Ver su Reflejo',
-              onPressed: () => setState(() => _reflejo = !_reflejo),
-              icon: Icon(_reflejo ? Icons.person : Icons.dark_mode),
             ),
           ),
         ],

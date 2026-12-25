@@ -10,6 +10,7 @@ import '../../../game/ejercicios/ejercicio.dart';
 import '../../../game/ejercicios/pose_utils.dart';
 import '../../../services/pantalla_service.dart';
 import '../../../theme/app_theme.dart';
+import 'espejo_batalla.dart';
 
 /// Cámara + ML Kit encapsulados: detecta poses, se las pasa al [ejercicio]
 /// activo y notifica cada repetición completada vía [onRep].
@@ -40,6 +41,13 @@ class CamaraEjercicio extends StatefulWidget {
   /// Recibe cada pose analizada con el instante de captura (para grabar muestras).
   final void Function(Pose pose, DateTime instante)? onPose;
 
+  /// Con valor, la cámara se ve dentro del espejo de batalla y esto va a su
+  /// izquierda. Sin él ocupa toda la zona (entrenamiento libre).
+  final Widget? junto;
+
+  /// Último suceso del combate, sobre el borde inferior del espejo.
+  final String mensaje;
+
   const CamaraEjercicio({
     super.key,
     required this.ejercicio,
@@ -48,6 +56,8 @@ class CamaraEjercicio extends StatefulWidget {
     this.espejado = false,
     this.mentir = false,
     this.onPose,
+    this.junto,
+    this.mensaje = '',
   });
 
   @override
@@ -325,7 +335,7 @@ class _CamaraEjercicioState extends State<CamaraEjercicio>
   @override
   Widget build(BuildContext context) {
     if (_cameraError != null) {
-      return Center(
+      return _enmarcar(Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(
@@ -334,7 +344,13 @@ class _CamaraEjercicioState extends State<CamaraEjercicio>
               const Icon(Icons.camera_alt_outlined,
                   size: 64, color: Colors.grey),
               const SizedBox(height: 16),
-              Text(_cameraError!, textAlign: TextAlign.center),
+              Text(
+                _cameraError!,
+                textAlign: TextAlign.center,
+                style: widget.junto == null
+                    ? null
+                    : const TextStyle(color: Colors.white),
+              ),
               const SizedBox(height: 24),
               ElevatedButton(
                 onPressed: () {
@@ -346,12 +362,12 @@ class _CamaraEjercicioState extends State<CamaraEjercicio>
             ],
           ),
         ),
-      );
+      ));
     }
 
     final controller = _cameraController;
     if (controller == null || !controller.value.isInitialized) {
-      return const Center(child: CircularProgressIndicator());
+      return _enmarcar(const Center(child: CircularProgressIndicator()));
     }
 
     // Preview + esqueleto van juntos (mismo sistema de coordenadas). El esqueleto
@@ -395,6 +411,15 @@ class _CamaraEjercicioState extends State<CamaraEjercicio>
     final progresoBarra =
         widget.mentir ? (1 - _progresoMostrado).clamp(0.0, 1.0) : _progresoMostrado;
 
+    if (widget.junto != null) {
+      return _enmarcar(
+        preview,
+        progreso: widget.activo ? progresoBarra : 0,
+        proporcion: 1 / controller.value.aspectRatio,
+        conBotones: true,
+      );
+    }
+
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -414,29 +439,7 @@ class _CamaraEjercicioState extends State<CamaraEjercicio>
         Positioned(
           top: 8,
           right: 8,
-          child: Row(
-            children: [
-              IconButton.filledTonal(
-                tooltip: _mostrarEsqueleto ? 'Ocultar esqueleto' : 'Mostrar esqueleto',
-                style: IconButton.styleFrom(backgroundColor: Colors.black45),
-                onPressed: () =>
-                    setState(() => _mostrarEsqueleto = !_mostrarEsqueleto),
-                icon: Icon(
-                  _mostrarEsqueleto ? Icons.accessibility_new : Icons.accessibility,
-                  color: _mostrarEsqueleto ? AppTheme.acento : Colors.white,
-                ),
-              ),
-              if (_camaras.length > 1) ...[
-                const SizedBox(width: 8),
-                IconButton.filledTonal(
-                  tooltip: 'Cambiar cámara',
-                  style: IconButton.styleFrom(backgroundColor: Colors.black45),
-                  onPressed: _voltearCamara,
-                  icon: const Icon(Icons.cameraswitch, color: Colors.white),
-                ),
-              ],
-            ],
-          ),
+          child: Row(spacing: 8, children: _botones()),
         ),
 
         // Lo que la cámara no ve no se puede contar: avisar en vez de callar.
@@ -489,6 +492,78 @@ class _CamaraEjercicioState extends State<CamaraEjercicio>
             ),
           ),
         ),
+      ],
+    );
+  }
+
+  List<Widget> _botones() => [
+        IconButton.filledTonal(
+          tooltip: _mostrarEsqueleto ? 'Ocultar esqueleto' : 'Mostrar esqueleto',
+          style: IconButton.styleFrom(backgroundColor: Colors.black45),
+          onPressed: () =>
+              setState(() => _mostrarEsqueleto = !_mostrarEsqueleto),
+          icon: Icon(
+            _mostrarEsqueleto ? Icons.accessibility_new : Icons.accessibility,
+            color: _mostrarEsqueleto ? AppTheme.acento : Colors.white,
+          ),
+        ),
+        if (_camaras.length > 1)
+          IconButton.filledTonal(
+            tooltip: 'Cambiar cámara',
+            style: IconButton.styleFrom(backgroundColor: Colors.black45),
+            onPressed: _voltearCamara,
+            icon: const Icon(Icons.cameraswitch, color: Colors.white),
+          ),
+      ];
+
+  /// Mete [dentro] en el espejo de batalla. Fuera del combate lo deja igual.
+  Widget _enmarcar(
+    Widget dentro, {
+    double progreso = 0,
+    double proporcion = 2 / 3,
+    bool conBotones = false,
+  }) {
+    if (widget.junto == null) return dentro;
+    final aviso = widget.activo ? _aviso : null;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        MarcoEspejo(
+          progreso: progreso,
+          proporcion: proporcion,
+          izquierda: widget.junto,
+          derecha: conBotones
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 10,
+                  children: _botones(),
+                )
+              : null,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              dentro,
+              if (aviso != null && _cameraError == null)
+                Positioned(
+                  top: 14,
+                  left: 8,
+                  right: 8,
+                  child: Center(
+                    child: Ficha(aviso, color: Colors.orangeAccent, tamano: 13),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (widget.mensaje.isNotEmpty)
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 20,
+            child: IgnorePointer(
+              child: Center(child: Ficha(widget.mensaje, tamano: 13)),
+            ),
+          ),
       ],
     );
   }

@@ -12,6 +12,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var sonidos: Sonidos? = null
     private var esperaPermiso: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -27,6 +28,15 @@ class MainActivity : FlutterActivity() {
             }
         }
         MethodChannel(mensajero, "push_warrior/pasos").setMethodCallHandler(::pasos)
+        MethodChannel(mensajero, "push_warrior/sonidos").setMethodCallHandler { call, result ->
+            val s = sonidos ?: Sonidos(applicationContext).also { sonidos = it }
+            when (call.method) {
+                "preparar" -> s.preparar(call.arguments())
+                "tocar" -> s.tocar(call.argument<String>("nombre")!!, call.argument<Double>("volumen")!!.toFloat())
+                else -> return@setMethodCallHandler result.notImplemented()
+            }
+            result.success(null)
+        }
     }
 
     private fun pasos(call: MethodCall, result: MethodChannel.Result) {
@@ -79,6 +89,12 @@ class MainActivity : FlutterActivity() {
             }
             else -> result.notImplemented()
         }
+    }
+
+    override fun onDestroy() {
+        sonidos?.liberar()
+        sonidos = null
+        super.onDestroy()
     }
 
     private fun pedirPermiso(result: MethodChannel.Result) {

@@ -110,3 +110,41 @@ def limita(x, techo=.95): return np.tanh(x / techo) * techo
 def para_celular(x, grave=.5, presencia=.9, armonicos=.5):
     """Un parlante pequeno no da graves: se bajan y se les anaden armonicos, que el oido completa como si los oyera."""
     b = filtro(x, 'low', 140); r = np.sqrt((b ** 2).mean()) + 1e-9; h = filtro(np.tanh(b / r * 1.4) * r, 'band', [170, 1100]); return x - b * grave + h * armonicos * 2.2 + filtro(x, 'high', 1500) * presencia
+
+
+# ---------- mas timbres ----------
+def pulsada(f, d=1.6, fuerza=1., brillo=.5, pan=.5):
+    """Cuerda pulsada (arpa, laud): parciales que se apagan mas rapido cuanto mas agudos."""
+    t = tiempo(d); x = sum(np.sin(TAU * f * k * np.sqrt(1 + 2e-4 * k * k) * t + az.uniform(0, 6)) * brillo ** (k - 1) / k ** .4 * np.exp(-t * (1.6 + .9 * k)) for k in range(1, 9) if f * k < 15000)
+    x += filtro(az.normal(size=len(t)), 'band', [1200, 6000]) * np.exp(-t / .006) * .25; x *= np.minimum(t / .0015, 1); return x[:, None] * [np.cos(pan * np.pi / 2) * 1.4, np.sin(pan * np.pi / 2) * 1.4] * fuerza
+
+
+def flauta(f, d, fuerza=1., pan=.5):
+    e = adsr(d, .06, .18, .85, .2); n = len(e); t = np.arange(n) / SR; vib = np.minimum(t / .4, 1) * np.sin(TAU * 5.1 * t); p = TAU * np.cumsum(f * (1 + .005 * vib - .015 * np.exp(-t / .02))) / SR
+    x = np.sin(p) + .32 * np.sin(2 * p + .4) + .12 * np.sin(3 * p) + .04 * np.sin(4 * p); x = x * (1 + .12 * vib) + filtro(az.normal(size=n), 'band', [f * .9, min(f * 4, 12000)]) * .16 * (1 + 2 * np.exp(-t / .03)); return (x * e)[:, None] * [np.cos(pan * np.pi / 2) * 1.4, np.sin(pan * np.pi / 2) * 1.4] * fuerza
+
+
+def yunque(fuerza=1., tono=520, pan=.5):
+    t = tiempo(1.4); x = sum(g * np.sin(TAU * tono * k * t + az.uniform(0, 6)) * np.exp(-t / s) for k, g, s in ((1, .7, .3), (2.76, 1, .22), (4.07, .6, .16), (5.4, .7, .13), (8.9, .4, .06))) + filtro(az.normal(size=len(t)), 'high', 3000) * np.exp(-t / .008) * 1.5; return x[:, None] * [np.cos(pan * np.pi / 2), np.sin(pan * np.pi / 2)] * fuerza
+
+
+def caja(fuerza=1., pan=.5):
+    """Redoblante de marcha."""
+    t = tiempo(.32); r = az.normal(size=len(t)); x = np.sin(TAU * 190 * t) * np.exp(-t / .04) + filtro(r, 'band', [900, 8000]) * np.exp(-t / .075) * 1.1; return np.tanh(x * 1.4)[:, None] * [np.cos(pan * np.pi / 2), np.sin(pan * np.pi / 2)] * fuerza
+
+
+def viento(seg, f0=420, fuerza=1., ciclos=3):
+    """Rafagas; `ciclos` enteros por bucle para que no haya corte."""
+    n = int(round(seg * SR)); u = np.arange(n) / n; o = np.zeros((n, 2))
+    for c in (0, 1):
+        F_ = np.fft.rfft(az.normal(size=n)); q = np.fft.rfftfreq(n, 1 / SR)
+        for k, m in enumerate((.6, 1, 1.7)): o[:, c] += np.fft.irfft(F_ * np.exp(-((np.log(np.maximum(q, 1)) - np.log(f0 * m)) / .22) ** 2), n) * (.35 + .65 * (.5 + .5 * np.sin(TAU * ((ciclos + k) * u + k * .31 + .12 * c))) ** 2)
+    return o / o.std() * fuerza
+
+
+def gota(f=1500, fuerza=1., pan=.5):
+    t = tiempo(.35); x = np.sin(TAU * np.cumsum(f * (1 + .5 * np.minimum(t / .05, 1))) / SR) * np.exp(-t / .035); return x[:, None] * [np.cos(pan * np.pi / 2), np.sin(pan * np.pi / 2)] * fuerza
+
+
+def trueno(d=3., fuerza=1.):
+    t = tiempo(d); r = np.stack([filtro(az.normal(size=len(t)), 'low', 130) for _ in (0, 1)], -1); return r / r.std() * (np.minimum(t / .3, 1) * np.exp(-t / (d * .3)))[:, None] * fuerza

@@ -36,15 +36,15 @@ def azar(i, j, k):
     return ((n ^ (n >> 16)) & 0xffff).astype(F) / 65535
 
 
+_TABLA = np.random.default_rng(99).random(64 ** 3, dtype=F)
+
+
 def ruido(p):
-    """Ruido de valor 3D, 0..1."""
-    i = np.floor(p).astype(np.int64); f = (p - i).astype(F); f = f * f * (3 - 2 * f); r = 0
-    for a in (0, 1):
-        for b in (0, 1):
-            for c in (0, 1):
-                w = (f[..., 0] if a else 1 - f[..., 0]) * (f[..., 1] if b else 1 - f[..., 1]) * (f[..., 2] if c else 1 - f[..., 2])
-                r = r + w * azar(i[..., 0] + a, i[..., 1] + b, i[..., 2] + c)
-    return r
+    """Ruido de valor 3D, 0..1. Se repite cada 64 unidades, fuera de lo que alcanza a verse."""
+    p = np.asarray(p, F); fl = np.floor(p); f = p - fl; i = fl.astype(np.int32); f = f * f * (3 - 2 * f); x, y, z = f[..., 0], f[..., 1], f[..., 2]
+    X, Y, Z = [((i[..., k] & 63) << s, ((i[..., k] + 1) & 63) << s) for k, s in ((0, 12), (1, 6), (2, 0))]; T = _TABLA.take
+    def cara(a): u = [T(a | Y[b] | Z[0]) for b in (0, 1)]; w = [T(a | Y[b] | Z[1]) for b in (0, 1)]; u = [q + (v_ - q) * z for q, v_ in zip(u, w)]; return u[0] + (u[1] - u[0]) * y
+    c0 = cara(X[0]); return c0 + (cara(X[1]) - c0) * x
 
 
 def fbm(p, n=5):
@@ -107,6 +107,21 @@ def disco(c, R, h, muesca=0., semilla=0):
 class Mundo:
     def __init__(s): s.piezas = []
     def pon(s, f, material): s.piezas.append((f, material)); return s
+    def cerca(s, c, r, hasta=None):
+        """Solo las piezas que tocan la bola (c, r), o el tramo que va de ella hasta otro punto."""
+        m = Mundo()
+        for f, k in s.piezas:
+            q = f.centro - c
+            if hasta is not None: d = hasta - c; q = q - d * np.clip(q @ d / max(d @ d, 1e-9), 0, 1)
+            if np.linalg.norm(q) <= f.radio + r: m.piezas.append((f, k))
+        return m
+    def cono(s, o, eje, coseno):
+        """Las piezas que caen dentro de un cono de vision."""
+        m = Mundo(); th = np.arccos(coseno)
+        for f, k in s.piezas:
+            q = f.centro - o; D = np.linalg.norm(q); R = f.radio + .06
+            if D <= R or np.arccos(np.clip(q @ eje / D, -1, 1)) - np.arcsin(R / D) <= th: m.piezas.append((f, k))
+        return m
     def dist(s, p, material=False):
         d = np.full(len(p), 1e3, F); m = np.zeros(len(p), np.int16)
         for f, k in s.piezas:
@@ -138,12 +153,17 @@ def marcha(m, o, d, tmax, pasos=150, eps=.0025):
 class Capa:
     """Geometria vista desde la camara, lista para iluminar."""
     def __init__(s, mundo, cam, tmax=60):
-        n = cam.n; d = cam.rayos.reshape(-1, 3); o = np.broadcast_to(cam.pos, d.shape); t, toca = marcha(mundo, o, d, tmax)
-        s.n, s.mundo, s.cam = n, mundo, cam; s.i = np.flatnonzero(toca); s.t = t[s.i]; s.d = d[s.i]; s.p = o[s.i] + s.d * s.t[:, None]
-        e = .004; s.N = norma(sum(np.array(k, F) * mundo.dist(s.p + e * np.array(k, F))[:, None] for k in ((1, -1, -1), (-1, -1, 1), (-1, 1, -1), (1, 1, 1))))
-        s.m = mundo.dist(s.p, True)[1]; s.ao = np.ones(len(s.p), F)
-        for h, w in ((.08, 1.6), (.2, .9), (.5, .45), (1.1, .2)): s.ao -= w * .5 * np.maximum(h - mundo.dist(s.p + s.N * h), 0)
-        s.ao = np.clip(s.ao, .08, 1)
+        n = cam.n; s.n, s.mundo, s.cam = n, mundo, cam; q = 60; I = np.arange(n * n).reshape(n, n); R = cam.rayos.reshape(-1, 3); o = cam.pos; L = []; s.grupos = []; e = .004; ini = 0; K = np.array(((1, -1, -1), (-1, -1, 1), (-1, 1, -1), (1, 1, 1)), F)
+        for y in range(0, n, q):   # por baldosas: cada una solo conoce las piezas que tiene delante
+            for x in range(0, n, q):
+                ii = I[y:y + q, x:x + q].ravel(); d = R[ii]; eje = norma(d.mean(0)); m = mundo.cono(o, eje, min((d @ eje).min(), 1.))
+                if not m.piezas: continue
+                t, toca = marcha(m, np.broadcast_to(o, d.shape), d, tmax); h = np.flatnonzero(toca)
+                if not len(h): continue
+                p = o + d[h] * t[h, None]; N = norma(sum(k * m.dist(p + e * k)[:, None] for k in K)); c = (p.min(0) + p.max(0)) / 2; r = float(np.linalg.norm(p - c, axis=-1).max()); v_ = mundo.cerca(c, r + 1.2); ao = np.ones(len(h), F)
+                for al, w in ((.08, 1.6), (.2, .9), (.5, .45), (1.1, .2)): ao -= w * .5 * np.maximum(al - v_.dist(p + N * al), 0)
+                L.append((ii[h], t[h], d[h], p, N, m.dist(p, True)[1], ao)); s.grupos.append((slice(ini, ini + len(h)), c, r)); ini += len(h)
+        s.i, s.t, s.d, s.p, s.N, s.m, s.ao = (np.concatenate([a[k] for a in L]) for k in range(7)); s.ao = np.clip(s.ao, .08, 1).astype(F)
     def relieve(s, escala, fuerza, sel=None):
         """Arruga la superficie sin tocar la geometria."""
         k = slice(None) if sel is None else np.flatnonzero(sel); p = s.p[k] * escala; b = fbm(p, 4); e = .06
@@ -151,12 +171,15 @@ class Capa:
         s.N[k] = norma(N - fuerza * (g - (g * N).sum(-1, keepdims=True) * N))
     def sombra(s, L, largo, k=9):
         """Sombra suave hacia una luz en L."""
-        d = L - s.p; D = np.linalg.norm(d, axis=-1); d = d / D[:, None]; t = np.full(len(d), .06, F); r = np.ones(len(d), F); o = s.p + s.N * .02; vivo = np.arange(len(d))
-        for _ in range(48):
-            q = s.mundo.dist(o[vivo] + d[vivo] * t[vivo, None]); r[vivo] = np.minimum(r[vivo], np.clip(k * q / t[vivo], 0, 1)); t[vivo] += np.clip(q, .04, 1.2)
-            vivo = vivo[(r[vivo] > .01) & (t[vivo] < np.minimum(largo, D[vivo]))]
-            if not len(vivo): break
-        return r
+        res = np.ones(len(s.p), F)
+        for sl, c, rad in s.grupos:
+            p = s.p[sl]; d = L - p; D = np.linalg.norm(d, axis=-1); d = d / D[:, None]; hacia = L - c; hacia = c + hacia * min(1, largo / np.linalg.norm(hacia)); m = s.mundo.cerca(c, rad + .6, hacia); t = np.full(len(d), .06, F); r = np.ones(len(d), F); o = p + s.N[sl] * .02; vivo = np.arange(len(d))
+            for _ in range(48):
+                q = m.dist(o[vivo] + d[vivo] * t[vivo, None]); r[vivo] = np.minimum(r[vivo], np.clip(k * q / t[vivo], 0, 1)); t[vivo] += np.clip(q, .04, 1.2)
+                vivo = vivo[(r[vivo] > .01) & (t[vivo] < np.minimum(largo, D[vivo]))]
+                if not len(vivo): break
+            res[sl] = r
+        return res
     def luz(s, L, color, alb, brillo, dureza=30, caida=0., sombra=1., envuelve=.0):
         """Difusa + especular de una luz puntual. `caida` = distancia a la que baja a la mitad."""
         d = L - s.p; D = np.linalg.norm(d, axis=-1, keepdims=True); d = d / D; nl = (s.N * d).sum(-1); dif = np.clip((nl + envuelve) / (1 + envuelve), 0, 1)

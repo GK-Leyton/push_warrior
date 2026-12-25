@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../utils/imagen_guardada.dart';
 import '../../models/monstruo.dart';
 import '../../models/usuario.dart';
 import '../../services/caminata_service.dart';
@@ -79,7 +80,6 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _reloj?.cancel();
     _finGolpe?.cancel();
-    _enemigos.cerrar();
     super.dispose();
   }
 
@@ -307,8 +307,8 @@ class _CaminarTabState extends State<CaminarTab> with WidgetsBindingObserver {
                       )
                     : r.vencido
                     ? const SizedBox.shrink()
-                    : Image.network(
-                        m.imagenPortada,
+                    : Image(
+                        image: ImagenGuardada(m.imagenPortada),
                         fit: BoxFit.contain,
                         errorBuilder: (_, _, _) => const Icon(
                           Icons.bug_report,

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../utils/imagen_guardada.dart';
 import '../../game/combate/combate_controller.dart';
 import '../../game/combate/musica_combate.dart';
 import '../../game/combate/reflejo_jugador.dart';
@@ -176,7 +177,7 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
         for (final url in m.animaciones.values) {
           if (url.isNotEmpty) {
             unawaited(
-              precacheImage(NetworkImage(url), context, onError: (_, _) {}),
+              precacheImage(ImagenGuardada(url), context, onError: (_, _) {}),
             );
           }
         }
@@ -493,8 +494,8 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
       colorProfundo: ColoresCombate.profundo(_bioma),
       fondo: _bioma == null || _bioma!.gifUrl.isEmpty
           ? const SizedBox.expand()
-          : Image.network(
-              _bioma!.gifUrl,
+          : Image(
+              image: ImagenGuardada(_bioma!.gifUrl),
               fit: BoxFit.cover,
               gaplessPlayback: true,
               errorBuilder: (_, _, _) => const SizedBox.expand(),
@@ -506,8 +507,8 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
           ? _avatarReflejo(m)
           : redisenado != null
           ? _enemigoRedisenado(m, redisenado)
-          : Image.network(
-              _animacionMonstruo(m),
+          : Image(
+              image: ImagenGuardada(_animacionMonstruo(m)),
               fit: BoxFit.contain,
               gaplessPlayback: true,
               errorBuilder: (_, _, _) => const Icon(
@@ -1005,7 +1006,6 @@ class _CombatePageState extends State<CombatePage> with WidgetsBindingObserver {
     _timerAtaque?.cancel();
     _timerMuerte?.cancel();
     _timerResultado?.cancel();
-    _enemigosService.cerrar();
     _controller?.removeListener(_onCombateCambio);
     _controller?.dispose();
     _musicaCtrl.dispose();

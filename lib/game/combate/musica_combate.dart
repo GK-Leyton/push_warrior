@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:just_audio/just_audio.dart';
 
+import '../../services/cache_medios.dart';
+
 /// Reproductor de música adaptativa por capas (vertical layering).
 ///
 /// Recibe la URL de la capa BASE (`.../musica/<familia>_base.wav`) y deriva las
@@ -41,9 +43,9 @@ class MusicaCombateController {
       // Sin el sufijo, las tres "capas" serían la misma pista sonando encima.
       if (urlInt == urlBase) throw const FormatException('pista sin capas');
       await Future.wait([
-        _players[0].setUrl(urlBase),
-        _players[1].setUrl(urlInt),
-        _players[2].setUrl(urlCli),
+        _poner(_players[0], urlBase),
+        _poner(_players[1], urlInt),
+        _poner(_players[2], urlCli),
       ]);
       for (final p in _players) {
         await p.setLoopMode(LoopMode.one);
@@ -57,11 +59,17 @@ class MusicaCombateController {
       // Fallback: solo la base como pista plana (sin layering).
       _capasOk = false;
       try {
-        await _players[0].setUrl(urlBase);
+        await _poner(_players[0], urlBase);
         await _players[0].setLoopMode(LoopMode.one);
         _players[0].setVolume(1.0);
       } catch (_) {}
     }
+  }
+
+  /// Usa la copia guardada en el celular; si no se puede guardar, la de internet.
+  Future<void> _poner(AudioPlayer p, String url) async {
+    final archivo = await CacheMedios.instancia.archivo(url);
+    archivo == null ? await p.setUrl(url) : await p.setFilePath(archivo.path);
   }
 
   /// Inicia la reproducción (las capas arrancan lo más juntas posible).

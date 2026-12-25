@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../utils/imagen_guardada.dart';
 import '../../game/combate/reflejo_jugador.dart';
 import '../../models/enums.dart';
 import '../../models/monstruo.dart';
@@ -102,10 +103,9 @@ class _AlbumCaminataPageState extends State<AlbumCaminataPage> {
   }
 
   Widget _ficha(Monstruo m, bool vencido) {
-    final imagen = Image.network(
-      m.imagenPortada,
+    final imagen = Image(
+      image: ResizeImage(ImagenGuardada(m.imagenPortada), width: 200),
       fit: BoxFit.contain,
-      cacheWidth: 200,
       errorBuilder: (_, _, _) =>
           const Icon(Icons.bug_report, color: AppTheme.jade, size: 40),
     );

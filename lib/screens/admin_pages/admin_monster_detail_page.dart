@@ -327,7 +327,6 @@ class _AdminMonsterDetailPageState extends State<AdminMonsterDetailPage> {
 
   @override
   void dispose() {
-    _enemigosService.cerrar();
     _nombreController.dispose();
     _descripcionController.dispose();
     _vidaController.dispose();

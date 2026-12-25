@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:push_warrior/models/monstruo.dart';
 import 'package:push_warrior/screens/combate/widgets/enemigo_animado.dart';
+import 'package:push_warrior/services/cache_medios.dart';
 import 'package:push_warrior/services/enemigos_service.dart';
 
 /// Muestra pequeña generada con el kit: 6 cuadros de 32 px por animación.
@@ -17,6 +18,9 @@ Map<String, dynamic> ficha() =>
 Map<String, Uint8List> webps() => {
   for (final a in EnemigoRedisenado.acciones) a: archivo('$a.webp'),
 };
+
+CacheMedios sinDisco(http.Client c) =>
+    CacheMedios(cliente: c, carpeta: () => throw const FileSystemException());
 
 Monstruo monstruo(String base) => Monstruo(
   id: 'm', nombre: 'M', descripcion: '', vida: 1, ataque: 1,
@@ -28,11 +32,10 @@ void main() {
   group('Descarga', () {
     test('usa ficha.json y los WebP que están junto al GIF', () async {
       final pedidos = <String>[];
-      final s = EnemigosService(
-        cliente: MockClient((r) async {
+      final s = EnemigosService(medios: sinDisco(MockClient((r) async {
           pedidos.add(r.url.path);
           return http.Response.bytes(archivo(r.url.pathSegments.last), 200);
-        }),
+        })),
       );
       final e = await s.cargar(monstruo('https://x.test/nuevo'));
       expect(e!.animaciones['death']!.bucle, isFalse);
@@ -41,16 +44,14 @@ void main() {
     });
 
     test('sin ficha, o con un archivo faltante, se queda con los GIF', () async {
-      final sinFicha = EnemigosService(
-        cliente: MockClient((_) async => http.Response('', 404)),
+      final sinFicha = EnemigosService(medios: sinDisco(MockClient((_) async => http.Response('', 404))),
       );
       expect(await sinFicha.cargar(monstruo('https://x.test/viejo')), isNull);
-      final incompleto = EnemigosService(
-        cliente: MockClient(
+      final incompleto = EnemigosService(medios: sinDisco(MockClient(
           (r) async => r.url.path.endsWith('death.webp')
               ? http.Response('', 404)
               : http.Response.bytes(archivo(r.url.pathSegments.last), 200),
-        ),
+        )),
       );
       expect(await incompleto.cargar(monstruo('https://x.test/a')), isNull);
     });

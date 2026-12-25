@@ -1,9 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:http/http.dart' as http;
-
 import '../models/monstruo.dart';
+import 'cache_medios.dart';
 
 /// Sombra de un cuadro. Todo va en fracciones del lado de la imagen.
 class SombraCuadro {
@@ -100,9 +99,10 @@ class EnemigoRedisenado {
 /// Descarga los enemigos rediseñados. Un enemigo lo está si junto a sus GIF
 /// existe `ficha.json`; si no, la app sigue usando los GIF de siempre.
 class EnemigosService {
-  EnemigosService({http.Client? cliente}) : _cliente = cliente ?? http.Client();
+  EnemigosService({CacheMedios? medios})
+    : _medios = medios ?? CacheMedios.instancia;
 
-  final http.Client _cliente;
+  final CacheMedios _medios;
   static const _maxEnMemoria = 6;
   static final Map<String, EnemigoRedisenado> _memoria = {};
 
@@ -125,26 +125,24 @@ class EnemigosService {
     }
   }
 
-  Future<EnemigoRedisenado?> _descargar(String carpeta) async {
-    final r = await _cliente.get(Uri.parse('$carpeta/ficha.json'));
-    if (r.statusCode != 200) return null;
-    final ficha = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+  Future<EnemigoRedisenado> _descargar(String carpeta) async {
+    final ficha = jsonDecode(
+      utf8.decode(await _medios.bytes('$carpeta/ficha.json')),
+    ) as Map<String, dynamic>;
     // La revisión evita mezclar una ficha nueva con archivos viejos en caché.
     final revision = Uri.encodeQueryComponent('${ficha['revision']}');
     final archivos = <String, Uint8List>{};
     await Future.wait([
       for (final accion in EnemigoRedisenado.acciones)
         () async {
-          final a = await _cliente.get(
-            Uri.parse('$carpeta/$accion.webp?v=$revision'),
+          archivos[accion] = await _medios.bytes(
+            '$carpeta/$accion.webp?v=$revision',
+            fija: true,
           );
-          if (a.statusCode == 200) archivos[accion] = a.bodyBytes;
         }(),
     ]);
     final enemigo = EnemigoRedisenado.leer(ficha, archivos);
     if (_memoria.length >= _maxEnMemoria) _memoria.remove(_memoria.keys.first);
     return _memoria[carpeta] = enemigo;
   }
-
-  void cerrar() => _cliente.close();
 }

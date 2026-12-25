@@ -20,12 +20,10 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import org.json.JSONObject
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /** Cuenta los pasos del día y los muestra en una notificación permanente. */
 class PasosService : Service(), SensorEventListener {
@@ -118,33 +116,13 @@ class PasosService : Service(), SensorEventListener {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-        if (rival.isEmpty() || meta <= 0 || p.getString("rival_fecha", "") != cuenta.fecha) {
-            n.setContentTitle("${miles(cuenta.pasos)} pasos hoy")
-            detalle(n, "Un nuevo rival te espera: abre Push Warrior.")
-        } else if (cuenta.pasos >= meta) {
-            n.setContentTitle("${miles(cuenta.pasos)} pasos hoy")
-            detalle(n, "Venciste a $rival. ¡Bien hecho!")
-        } else {
-            n.setContentTitle("${miles(cuenta.pasos)} de ${miles(meta)} pasos")
-                .setProgress(meta, cuenta.pasos, false)
-            detalle(n, "A $rival le quedan ${miles(meta - cuenta.pasos)} de vida.")
-        }
-        return n.build()
-    }
-
-    /** Distancia y calorías si se conocen la altura y el peso, y luego [frase]. */
-    private fun detalle(n: Notification.Builder, frase: String) {
-        val p = datos(this)
-        val altura = p.getInt("altura", 0)
-        val peso = p.getFloat("peso", 0f).toDouble()
-        val texto = if (altura > 0 && peso > 0) {
-            val km = String.format(Locale("es", "CO"), "%.2f", Esfuerzo.km(cuenta.pasos, altura))
-            val kcal = Esfuerzo.kcal(cuenta.pasos, altura, peso).roundToInt()
-            "$km km · ${miles(kcal)} kcal · $frase"
-        } else {
-            frase
-        }
-        n.setContentText(texto)
+        val hayRival = rival.isNotEmpty() && meta > 0 && p.getString("rival_fecha", "") == cuenta.fecha
+        if (hayRival && cuenta.pasos < meta) n.setProgress(meta, cuenta.pasos, false)
+        val aviso = AvisoPasos(
+            cuenta.pasos, if (hayRival) rival else "", if (hayRival) meta else 0,
+            p.getInt("altura", 0), p.getFloat("peso", 0f).toDouble(),
+        )
+        return n.setContentTitle(aviso.titulo).setContentText(aviso.texto).build()
     }
 
     @Suppress("DEPRECATION")
@@ -182,8 +160,6 @@ class PasosService : Service(), SensorEventListener {
         fun datos(c: Context): SharedPreferences = c.getSharedPreferences("pasos", Context.MODE_PRIVATE)
 
         fun hoy(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-
-        private fun miles(n: Int) = NumberFormat.getIntegerInstance(Locale("es", "CO")).format(n)
 
         fun leer(c: Context): CuentaPasos {
             val p = datos(c)
